@@ -11,8 +11,8 @@
     "start": "node app/index.js",
     "dev": "node --watch --env-file-if-exists=.env app/index.js",
     "migrate": "node app/db/migrate.js",
-    "test": "node --test --test-timeout=60000 --test-reporter=spec test/*.test.js",
-    "test:coverage": "node --test --test-timeout=60000 --experimental-test-coverage test/*.test.js",
+    "test": "node --test --test-timeout=60000 --import ./test/support/http-agent.js --test-reporter=spec test/*.test.js",
+    "test:coverage": "node --test --test-timeout=60000 --import ./test/support/http-agent.js --experimental-test-coverage test/*.test.js",
     "test:browser": "DEMO_SCENARIO=default playwright test && DEMO_SCENARIO=ux-stress playwright test tests/e2e/ux-repair.spec.js",
     "test:browser:ux": "DEMO_SCENARIO=ux-stress playwright test tests/e2e/ux-repair.spec.js",
     "check": "node --check app/index.js && npm test"
