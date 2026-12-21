@@ -54,7 +54,7 @@ Every control is 28px tall (`--control-height`).
 | Control           | Size                         | Notes                                    |
 | ----------------- | ---------------------------- | ---------------------------------------- |
 | Button            | 28px, 12px side padding      | `.button` plus a variant                 |
-| Tag, status pill  | 28px, pill                   | `.tag`, `.status-pill`                   |
+| Tag, status pill  | 28px, pill                   | `.tag`, `.status-pill`, `.category-classification` share one rule |
 | Segmented control | 28px track, 24px options     | Selected option is a raised surface      |
 | Icon button       | 28 × 28px, 16px glyph        | `.icon-button`                           |
 | Field             | 28px (`--field-height`)      | Inputs, selects, textareas share one look |
@@ -65,7 +65,9 @@ On touch screens (`pointer: coarse`):
 
 - Buttons, icon buttons, tags with links and segmented options keep their
   visible size and get an invisible 44px hit area from a `::after` overlay.
-- Fields grow to 36px with 16px text, so iOS does not zoom on focus.
+- Fields grow to 36px with 16px text, so iOS does not zoom on focus. A button
+  that sits beside a field, like the transactions Apply button, takes
+  `--field-height` so the two stay level.
 - Menu rows grow to 40px.
 
 A segmented control with a few short options fills its row on narrow screens
@@ -87,6 +89,14 @@ sets layout only (width, grid placement) and never restates borders, height or
 text size. Selects draw their own chevron inside the field. Wrappers that hold
 an icon and an input (`.field-shell` and friends) carry the border and the
 focus ring; the inner input is bare.
+
+### Lists
+
+The date-sorted transactions ledger groups rows under a day header: a caption
+in a muted band that sticks under the site header (`--site-header-height`)
+until the next day pushes it off. Rows under a header show the time, or
+nothing for date-only rows, rather than the date again. Sticky bars elsewhere
+offset from the same token.
 
 ### Confirmations
 
