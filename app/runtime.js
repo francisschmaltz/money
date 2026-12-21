@@ -32,6 +32,7 @@ const FINANCE_READS = [
   "getLatestNarrative",
   "getManualAssetValuations",
   "getTransactionsForPeriod",
+  "getWorkspaceTimezone",
   "listAccounts",
   "listFinanceConnections",
   "listInsightFindings",

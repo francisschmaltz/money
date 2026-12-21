@@ -14,6 +14,33 @@ const EXPECTED_BILL_CADENCES = new Set([
 ]);
 const EXPECTED_BILL_WINDOW_DAYS = 30;
 
+/**
+ * The workspace's local wall-clock time as a Date whose UTC fields read as
+ * that local time, so UTC-based calendar math lands on the household's day.
+ */
+export function workspaceWallClock(value = new Date(), timeZone = "America/Los_Angeles") {
+  const parts = dateTimeFormat("en-CA", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(value);
+  const part = (type) => Number(parts.find((entry) => entry.type === type)?.value);
+  return new Date(Date.UTC(
+    part("year"),
+    part("month") - 1,
+    part("day"),
+    part("hour"),
+    part("minute"),
+    part("second"),
+    value.getUTCMilliseconds(),
+  ));
+}
+
 export function workspaceDate(value = new Date(), timeZone = "America/Los_Angeles") {
   const parts = dateTimeFormat("en-CA", {
     timeZone,

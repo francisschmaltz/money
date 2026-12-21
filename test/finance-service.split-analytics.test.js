@@ -335,3 +335,41 @@ test("split dollars do not multiply purchase counts or shrink the average purcha
     ],
   );
 });
+
+test("month periods follow the workspace's local day, not UTC", async () => {
+  const repository = {
+    async getWorkspaceTimezone() {
+      return "America/Los_Angeles";
+    },
+    async getTransactionsForPeriod() {
+      return [];
+    },
+    async listTransactionSplits() {
+      return [];
+    },
+    async getDataFreshness() {
+      return FRESHNESS;
+    },
+    async listAccounts() {
+      return [];
+    },
+    async listTransactionCategories() {
+      return [];
+    },
+    async listSpendingCategories() {
+      return [];
+    },
+  };
+  // 8 PM on July 31 in California is already August 1 in UTC.
+  const service = createFinanceService({
+    repository,
+    now: () => new Date("2026-08-01T03:00:00.000Z"),
+  });
+
+  const result = await service.getSpendingSummary({ period: "month" });
+
+  assert.deepEqual(result.data.period, {
+    start_on: "2026-07-01",
+    end_on: "2026-08-01",
+  });
+});

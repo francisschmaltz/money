@@ -11325,6 +11325,14 @@ export class PgFinanceRepository {
       : null;
   }
 
+  async getWorkspaceTimezone(workspaceId = DEFAULT_WORKSPACE_ID) {
+    const result = await this.#client().query(
+      `SELECT timezone FROM workspaces WHERE id = $1`,
+      [workspaceId],
+    );
+    return result.rows[0]?.timezone || "America/Los_Angeles";
+  }
+
   async getDataFreshness(workspaceId = DEFAULT_WORKSPACE_ID) {
     const result = await this.#client().query(
       `

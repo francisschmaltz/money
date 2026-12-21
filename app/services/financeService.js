@@ -64,7 +64,10 @@ import {
   buildCreditScoreSummary,
   CREDIT_SCORE_PRESETS,
 } from "./creditScoreTracking.js";
-import { expandTransactionsWithSplits } from "./planningAnalytics.js";
+import {
+  expandTransactionsWithSplits,
+  workspaceWallClock,
+} from "./planningAnalytics.js";
 import { effectiveTransactionName } from "./transactionNames.js";
 
 const CATEGORY_COLORS = [
@@ -146,9 +149,21 @@ export class FinanceService {
     return context.freshness;
   }
 
+  // Calendar periods (today, this month, default ranges) follow the
+  // workspace's local day; timestamps such as data_as_of keep the real clock.
+  async #calendarNow() {
+    const timeZone = await optionalRepositoryCall(
+      this.#repository,
+      "getWorkspaceTimezone",
+      "UTC",
+      this.#workspaceId,
+    );
+    return workspaceWallClock(this.#now(), timeZone);
+  }
+
   async getFinanceOverview({ asOf, as_of } = {}) {
     const requestedAsOf = asOf ?? as_of ?? null;
-    const runtimeNow = this.#now();
+    const runtimeNow = await this.#calendarNow();
     const effectiveNow = parseAsOf(requestedAsOf, runtimeNow);
     const historical =
       requestedAsOf != null &&
@@ -297,7 +312,7 @@ export class FinanceService {
   }
 
   async listAccounts(options = {}) {
-    const runtimeNow = this.#now();
+    const runtimeNow = await this.#calendarNow();
     const accountType =
       options.accountType ?? options.account_type ?? "all";
     const institutionId =
@@ -412,7 +427,7 @@ export class FinanceService {
   }
 
   async getCreditSummary(options = {}) {
-    const now = this.#now();
+    const now = await this.#calendarNow();
     const period = dashboardHistoryPeriod(
       options.period ?? "1m",
       now,
@@ -620,7 +635,7 @@ export class FinanceService {
   }
 
   async getSpendingSummary(options = {}) {
-    const effectiveNow = this.#now();
+    const effectiveNow = await this.#calendarNow();
     const periodName = options.period ?? "month";
     const current = resolvePeriod(
       periodName,
@@ -729,7 +744,7 @@ export class FinanceService {
       options.period ?? "month",
       options.startOn ?? options.start_date,
       options.endOn ?? options.end_date,
-      this.#now(),
+      await this.#calendarNow(),
     );
     const interval = options.interval ?? "week";
     const accountId = options.accountId ?? options.account_id ?? null;
@@ -875,10 +890,11 @@ export class FinanceService {
   }
 
   async getNetWorthHistory(options = {}) {
+    const today = await this.#calendarNow();
     const startOn =
-      options.startOn ?? options.start_date ?? shiftDateOnly(this.#now(), -365);
+      options.startOn ?? options.start_date ?? shiftDateOnly(today, -365);
     const endOn =
-      options.endOn ?? options.end_date ?? shiftDateOnly(this.#now(), 1);
+      options.endOn ?? options.end_date ?? shiftDateOnly(today, 1);
     const interval = options.interval ?? "week";
     const limit = bounded(options.limit, 52, 366);
     const includeComponents = options.includeComponents === true;
@@ -963,12 +979,13 @@ export class FinanceService {
         options.scope ??
         "include",
     );
+    const today = await this.#calendarNow();
     const startOn =
       options.startOn ??
       options.start_date ??
-      portfolioPeriodStart(period, this.#now());
+      portfolioPeriodStart(period, today);
     const endOn =
-      options.endOn ?? options.end_date ?? shiftDateOnly(this.#now(), 1);
+      options.endOn ?? options.end_date ?? shiftDateOnly(today, 1);
     const accountId = options.accountId ?? options.account_id ?? null;
     const holdingsLimit = bounded(
       options.holdingsLimit ?? options.holdings_limit,
@@ -1118,7 +1135,7 @@ export class FinanceService {
       investmentTransactions,
       pendingBalances,
       currency: this.#currency,
-      now: this.#now(),
+      now: today,
       investmentHistoryComplete: !freshness.partial,
       retirementScope,
     });
@@ -1492,7 +1509,7 @@ export class FinanceService {
       { entityTypes, limit },
     );
     const groups = new Map();
-    const now = this.#now();
+    const now = await this.#calendarNow();
     for (const result of results) {
       const label = {
         transaction: "Transactions",
@@ -2069,7 +2086,7 @@ export class FinanceService {
 
   async getCreditScoreSummary(options = {}) {
     const now = this.#now();
-    const currentOn = dateOnly(now);
+    const currentOn = dateOnly(await this.#calendarNow());
     const period = ["1w", "1m", "1y", "all"].includes(options.period)
       ? options.period
       : "1y";
@@ -2178,7 +2195,7 @@ export class FinanceService {
       {
         sourceId,
         ownerUserId,
-        archivedOn: dateOnly(this.#now()),
+        archivedOn: dateOnly(await this.#calendarNow()),
       },
     );
     if (!source) {
@@ -2202,7 +2219,7 @@ export class FinanceService {
       input.observedOn ?? input.observed_on,
       "observed_on",
     );
-    if (observedOn > dateOnly(this.#now())) {
+    if (observedOn > dateOnly(await this.#calendarNow())) {
       throw badRequest("observed_on cannot be in the future");
     }
     const score = Number(input.score);
@@ -3618,7 +3635,10 @@ export class FinanceService {
       const requestedCategory =
         query.category_id ?? query.category ?? null;
       const requestedMerchant = query.merchant ?? null;
-      const periodSelection = resolveTransactionPeriod(query, this.#now());
+      const periodSelection = resolveTransactionPeriod(
+        query,
+        await this.#calendarNow(),
+      );
       const periods = periodSelection.period;
       const sort = normalizeTransactionSort(query.sort);
       const duration = daysBetween(
@@ -3876,7 +3896,7 @@ export class FinanceService {
         this.getCreditScoreSummary({
           period,
           currentUserId: request.user?.id ?? null,
-        }).catch((error) => {
+        }).catch(async (error) => {
           creditScoresUnavailable = true;
           log("error", "Tracked credit score refresh failed", {
             requestId: request.id ?? null,
@@ -3888,7 +3908,7 @@ export class FinanceService {
           return {
             data: unavailableCreditScoreData({
               period,
-              currentOn: dateOnly(this.#now()),
+              currentOn: dateOnly(await this.#calendarNow()),
             }),
           };
         }),
@@ -3947,11 +3967,9 @@ export class FinanceService {
             .find((finding) => finding.id === query.finding) ?? null,
       };
     }
-    const dashboardPeriod = dashboardHistoryPeriod(
-      query.period,
-      this.#now(),
-    );
-    const previousMonthToDate = priorMonthToDatePeriod(this.#now());
+    const today = await this.#calendarNow();
+    const dashboardPeriod = dashboardHistoryPeriod(query.period, today);
+    const previousMonthToDate = priorMonthToDatePeriod(today);
     const [
       overview,
       spending,
@@ -3988,7 +4006,7 @@ export class FinanceService {
       ]);
     const webOverviewData = webOverview(overview.data);
     const currentWealthPoint = {
-      timestamp: dateOnly(this.#now()),
+      timestamp: dateOnly(today),
       cash_balance: overview.data.cash_balance,
       short_term_worth: overview.data.short_term_worth,
       retirement_assets: overview.data.retirement_assets,
@@ -4075,7 +4093,7 @@ export class FinanceService {
         spending.data.trend,
       ),
       spendingTrendDirection: spending.data.trend.direction,
-      currentPeriodLabel: formatMonth(this.#now()),
+      currentPeriodLabel: formatMonth(today),
     };
   }
 
