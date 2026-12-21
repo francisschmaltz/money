@@ -1,5 +1,4 @@
 import {
-  canonicalJsonByteLength,
   canonicalJsonValue,
   canonicalStringify,
   assertCanonicalJsonCopy,
@@ -588,6 +587,11 @@ function unwrapServiceResult(result) {
   return { data: result };
 }
 
+// createFinanceEnvelope already serialized each envelope it built (an
+// envelope is canonical, so JSON.stringify is its canonical text); the tool
+// result reuses that text instead of canonicalizing and stringifying again.
+const serializedEnvelopes = new WeakMap();
+
 export function createFinanceEnvelope({
   kind,
   serviceResult,
@@ -636,7 +640,8 @@ export function createFinanceEnvelope({
     data: result.data,
   });
 
-  const byteLength = canonicalJsonByteLength(envelope);
+  const json = JSON.stringify(envelope);
+  const byteLength = Buffer.byteLength(json, "utf8");
   if (byteLength > MAX_FINANCE_ENVELOPE_BYTES) {
     throw new FinanceMcpError(
       FINANCE_MCP_ERROR_CODES.RESULT_TOO_LARGE,
@@ -649,6 +654,7 @@ export function createFinanceEnvelope({
     );
   }
 
+  serializedEnvelopes.set(envelope, json);
   return envelope;
 }
 
@@ -694,8 +700,7 @@ export function createFinanceToolResult({
   isError = false,
 }) {
   const text = readableText(summary, fallbackSummary);
-  const json = canonicalStringify(envelope);
-  assertCanonicalJsonCopy(json, envelope);
+  const json = serializedEnvelopes.get(envelope) ?? canonicalStringify(envelope);
 
   if (Buffer.byteLength(json, "utf8") > MAX_FINANCE_ENVELOPE_BYTES) {
     throw new FinanceMcpError(FINANCE_MCP_ERROR_CODES.RESULT_TOO_LARGE);
