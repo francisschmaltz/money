@@ -103,6 +103,26 @@ green and blue carry financial meaning, charts and status, never page tint.
 - Meaning: `--green`, `--green-dark`, `--blue`, `--amber`, `--red`, each with a
   `-soft` fill
 
+## Depth
+
+Controls have a little depth, in the manner of GitHub's Primer: a hairline
+border, a 1px drop at the bottom edge and a very faint top-to-bottom sheen laid
+over the control's own fill. Filled buttons (Primary, Danger) take the same
+bottom drop as Secondary, with no highlight along the top. Each is a token on
+`:root`.
+
+| Token                    | Used on                                              |
+| ------------------------ | ---------------------------------------------------- |
+| `--control-border`       | Buttons, the selected segment, icon buttons on hover |
+| `--control-shadow`       | Buttons and icon buttons on hover (bottom drop)      |
+| `--control-sheen`        | Buttons, tags, filter chips, the selected segment, as `background-image` |
+| `--control-shadow-pressed` | Buttons while pressed (the sheen drops away)       |
+| `--field-shadow`         | Fields and the segmented track, which sit recessed   |
+
+Set a control's fill with `background-color`, never the `background`
+shorthand, so the sheen stays. Ghost buttons have no border, shadow or sheen,
+and buttons don't lift on hover.
+
 ## Copy
 
 - Titles name the thing: "Settings", "Spending this month", "Location".

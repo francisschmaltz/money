@@ -23,6 +23,28 @@ test("Format Rules keeps amount and cleanup controls compact", async () => {
   );
 });
 
+test("controls share one depth: border, bottom drop and sheen", async () => {
+  const styles = await readFile(
+    path.resolve("app/public/css/money.css"),
+    "utf8",
+  );
+  const rule = (selector) => {
+    const start = styles.indexOf(`\n${selector} {`);
+    assert.notEqual(start, -1, `${selector} rule exists`);
+    return styles.slice(start, styles.indexOf("}", start));
+  };
+
+  assert.match(rule(".button"), /border: 1px solid var\(--control-border\);/);
+  assert.match(rule(".button"), /background-image: var\(--control-sheen\);/);
+  assert.match(rule(".button"), /box-shadow: var\(--control-shadow\);/);
+  assert.doesNotMatch(styles, /\.button:hover:not\(:disabled\) \{\s*transform/);
+  assert.match(rule(".button--ghost"), /background-image: none;[\s\S]*box-shadow: none;/);
+  // A tone or variant sets its fill with background-color, so the sheen stays.
+  for (const selector of [".button--dark", ".status-pill--good", ".status-pill--insight-failed"]) {
+    assert.doesNotMatch(rule(selector), /\bbackground:/, selector);
+  }
+});
+
 test("Calibre is limited to display typography", async () => {
   const [head, styles] = await Promise.all([
     readFile(path.resolve("app/views/partials/head.ejs"), "utf8"),

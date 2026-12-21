@@ -135,6 +135,13 @@
   --field-text: var(--text-body);
   --field-radius: var(--radius-control);
   --menu-row-height: 28px;
+  /* Depth, as on GitHub: a hairline border and a 1px drop at the bottom edge,
+     with a barely-there sheen layered over each control's own fill. */
+  --control-border: light-dark(rgba(23, 23, 23, 0.15), rgba(255, 255, 255, 0.1));
+  --control-shadow: 0 1px 0 light-dark(rgba(23, 23, 23, 0.04), rgba(0, 0, 0, 0.4));
+  --control-shadow-pressed: inset 0 1px 0 light-dark(rgba(23, 23, 23, 0.08), rgba(0, 0, 0, 0.4));
+  --control-sheen: linear-gradient(light-dark(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04)), light-dark(rgba(23, 23, 23, 0.03), rgba(0, 0, 0, 0.08)));
+  --field-shadow: inset 0 1px 0 light-dark(rgba(23, 23, 23, 0.03), rgba(0, 0, 0, 0.25));
   /* Type: six sizes. Calibre (display) is always Semibold (700). */
   --text-caption: 0.75rem;
   --text-body: 0.875rem;
@@ -261,9 +268,10 @@ button:disabled {
 .cleanup-search__field {
   min-height: var(--field-height);
   padding: 0 var(--field-pad-x);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--field-radius);
   background-color: var(--surface);
+  box-shadow: var(--field-shadow);
   color: var(--ink);
   font-size: var(--field-text);
   line-height: 1.25;
@@ -357,6 +365,7 @@ button:disabled {
   border: 0;
   outline: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--ink);
 }
 
@@ -506,8 +515,9 @@ h3 {
 }
 
 .desktop-nav a[aria-current="page"] {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 3px var(--nav-active-shadow);
+  background-color: var(--surface);
+  background-image: var(--control-sheen);
+  box-shadow: 0 0 0 1px var(--control-border), 0 1px 3px var(--nav-active-shadow);
   color: var(--ink);
 }
 
@@ -531,9 +541,14 @@ h3 {
   font-size: 16px;
 }
 
-.icon-button:hover {
-  border-color: var(--line);
-  background: var(--surface);
+.icon-button:hover,
+.account-row__actions-trigger:hover,
+.account-row__actions[open] .account-row__actions-trigger,
+.budget-tree-toggle:hover {
+  border-color: var(--control-border);
+  background-color: var(--surface);
+  background-image: var(--control-sheen);
+  box-shadow: var(--control-shadow);
   color: var(--ink);
 }
 
@@ -945,27 +960,29 @@ h3 {
   justify-content: center;
   gap: 6px;
   padding: 0 var(--control-pad-x);
-  border: 1px solid transparent;
+  border: 1px solid var(--control-border);
   border-radius: var(--button-radius);
+  background-image: var(--control-sheen);
+  box-shadow: var(--control-shadow);
   font-size: var(--control-text);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
-  transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.button:hover:not(:disabled) {
-  transform: translateY(-1px);
+.button:active:not(:disabled) {
+  background-image: none;
+  box-shadow: var(--control-shadow-pressed);
 }
 
 .button--dark {
-  border-color: var(--primary-bg);
-  background: var(--primary-bg);
+  background-color: var(--primary-bg);
   color: var(--primary-ink);
 }
 
 .button--dark:hover {
-  background: var(--primary-hover);
+  background-color: var(--primary-hover);
 }
 
 :where(input[type="file"]) {
@@ -978,9 +995,11 @@ h3 {
   min-height: var(--control-height);
   margin-right: var(--space-2);
   padding: 0 var(--control-pad-x);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: var(--button-radius);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: var(--control-sheen);
+  box-shadow: var(--control-shadow);
   color: var(--ink);
   font: inherit;
   font-weight: 600;
@@ -989,23 +1008,30 @@ h3 {
 
 ::file-selector-button:hover {
   border-color: var(--line-strong);
-  background: var(--surface-hover);
+  background-color: var(--surface-hover);
 }
 
 .button--secondary {
-  border-color: var(--line);
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--ink);
 }
 
 .button--secondary:hover {
   border-color: var(--line-strong);
-  background: var(--surface-hover);
+  background-color: var(--surface-hover);
 }
 
 .button--ghost {
-  background: transparent;
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
   color: var(--ink-soft);
+}
+
+.button--ghost:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
 }
 
 .button--full {
@@ -1027,6 +1053,7 @@ h3 {
   padding: 2px;
   border-radius: var(--radius-control);
   background: var(--segmented-track);
+  box-shadow: var(--field-shadow);
 }
 
 .segmented-control :is(button, a),
@@ -1055,8 +1082,9 @@ h3 {
 
 :is(.segmented-control, .period-select, .balance-switcher, .insight-view-nav, .portfolio-scope-tabs, .settings-nav, .spending-group-control)
   :is([aria-pressed="true"], [aria-current="page"], [aria-current="true"], .is-selected) {
-  background: var(--surface);
-  box-shadow: 0 1px 2px var(--segmented-shadow);
+  background-color: var(--surface);
+  background-image: var(--control-sheen);
+  box-shadow: 0 0 0 1px var(--control-border), 0 1px 2px var(--segmented-shadow);
   color: var(--ink);
 }
 
@@ -1461,6 +1489,7 @@ h3 {
   padding: 0 var(--control-pad-x);
   border: 1px solid var(--line);
   border-radius: var(--tag-radius);
+  background-image: var(--control-sheen);
   color: var(--ink-soft);
   font-size: var(--control-text);
   font-weight: 600;
@@ -3301,7 +3330,7 @@ h3 {
   display: grid;
   place-items: center;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
@@ -3314,12 +3343,6 @@ h3 {
 
 .account-row__actions-trigger::-webkit-details-marker {
   display: none;
-}
-
-.account-row__actions-trigger:hover,
-.account-row__actions[open] .account-row__actions-trigger {
-  background: var(--surface-muted);
-  color: var(--ink);
 }
 
 .account-row__actions-trigger:focus-visible {
@@ -3499,27 +3522,27 @@ h3 {
 
 .status-pill--insight-ready {
   border-color: var(--success-border);
-  background: var(--green-soft);
+  background-color: var(--green-soft);
   color: var(--green-dark);
 }
 
 .status-pill--insight-running,
 .status-pill--insight-queued {
   border-color: var(--info-border);
-  background: var(--blue-soft);
+  background-color: var(--blue-soft);
   color: var(--status-info-ink);
 }
 
 .status-pill--insight-paused,
 .status-pill--insight-never_run {
   border-color: var(--warning-border);
-  background: var(--amber-soft);
+  background-color: var(--amber-soft);
   color: var(--warning-strong);
 }
 
 .status-pill--insight-failed {
   border-color: var(--danger-border);
-  background: var(--red-soft);
+  background-color: var(--red-soft);
   color: var(--red);
 }
 
@@ -3684,12 +3707,12 @@ h3 {
 }
 
 .insight-confirm-dialog .button--danger {
-  background: var(--red);
+  background-color: var(--red);
   color: var(--danger-button-ink);
 }
 
 .insight-confirm-dialog .button--danger:hover:not(:disabled) {
-  background: var(--danger-hover);
+  background-color: var(--danger-hover);
 }
 
 .llm-ranking {
@@ -5154,7 +5177,7 @@ h3 {
 
 .status-pill--good {
   border-color: var(--success-border);
-  background: var(--green-soft);
+  background-color: var(--green-soft);
   color: var(--green-dark);
 }
 
@@ -5447,6 +5470,7 @@ h3 {
   border: 0;
   outline: 0;
   background: transparent;
+  box-shadow: none;
   font-size: var(--text-body);
 }
 
@@ -8019,7 +8043,7 @@ kbd {
   display: inline-grid;
   place-items: center;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--ink-soft);
   background: transparent;
@@ -8027,10 +8051,8 @@ kbd {
   position: relative;
 }
 
-.budget-tree-toggle:hover,
 .budget-tree-toggle:focus-visible {
   color: var(--ink);
-  background: var(--surface-muted);
 }
 
 .budget-tree-toggle[aria-expanded="false"] i {
@@ -8837,7 +8859,8 @@ svg {
   padding: 0 4px 0 var(--control-pad-x);
   border: 1px solid var(--line);
   border-radius: var(--tag-radius);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: var(--control-sheen);
   color: var(--ink-soft);
   font-size: var(--control-text);
 }
