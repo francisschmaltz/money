@@ -23,7 +23,7 @@ Use ES modules, two-space indentation, double quotes, semicolons, and trailing c
 
 ## Testing Guidelines
 
-Name Node tests `*.test.js` and Playwright tests `*.spec.js`. Use `node:test` with `node:assert/strict`; use Supertest for HTTP behavior. Add focused regression coverage for service, schema, route, and migration changes. Run targeted tests with `node --test test/<name>.test.js`, then run the full check. Update Playwright snapshots only after visually verifying the change.
+Name Node tests `*.test.js` and Playwright tests `*.spec.js`. Use `node:test` with `node:assert/strict`; use Supertest for HTTP behavior. Database tests get a migrated database from `testDatabase()` in `test/support/database.js`: PostgreSQL when `DATABASE_URL` is set (as in CI), otherwise an in-process PGlite, so local runs need no Postgres install. Add focused regression coverage for service, schema, route, and migration changes. Run targeted tests with `node --test test/<name>.test.js`, then run the full check. Update Playwright snapshots only after visually verifying the change.
 
 ## Commit & Pull Request Guidelines
 

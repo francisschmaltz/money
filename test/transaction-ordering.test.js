@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import pg from "pg";
-
 import { PgFinanceRepository } from "../app/db/financeRepository.js";
+import { testDatabase } from "./support/database.js";
 
 test("the ledger sorts and pages by the date it shows", async (context) => {
-  if (!process.env.DATABASE_URL) {
-    context.skip("DATABASE_URL is not configured");
-    return;
-  }
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+  const { pool, cleanup } = await testDatabase(context);
   const workspace = `ordering_${process.pid}`;
-  context.after(async () => {
-    await pool.query("DELETE FROM workspaces WHERE id = $1", [workspace]);
-    await pool.end();
-  });
+  cleanup(() => pool.query("DELETE FROM workspaces WHERE id = $1", [workspace]));
   await pool.query("INSERT INTO workspaces (id, name) VALUES ($1, 'Ordering')", [workspace]);
   await pool.query(
     `INSERT INTO finance_connections

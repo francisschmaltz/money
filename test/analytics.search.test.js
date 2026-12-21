@@ -1,21 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import pg from "pg";
 import { performance } from "node:perf_hooks";
 import { PgFinanceRepository } from "../app/db/financeRepository.js";
+import { testDatabase } from "./support/database.js";
 
 test(
   "PostgreSQL typo search stays below 300ms with 100k documents",
   { timeout: 60_000 },
   async (context) => {
-    if (!process.env.DATABASE_URL) {
-      context.skip("DATABASE_URL is not configured");
-      return;
-    }
-    const pool = new pg.Pool({
-      connectionString: process.env.DATABASE_URL,
-      max: 1,
-    });
+    const { pool } = await testDatabase(context, { max: 1 });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -129,7 +122,6 @@ test(
     } finally {
       await client.query("ROLLBACK").catch(() => {});
       client.release();
-      await pool.end();
     }
   },
 );

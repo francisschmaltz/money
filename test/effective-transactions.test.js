@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testDatabase } from "./support/database.js";
 
-import pg from "pg";
 
 // The effective category and treatment tables must always equal the views
 // that define them, whichever table a write touches.
@@ -38,16 +38,12 @@ const DRIFT = `
 `;
 
 test("effective transaction tables follow every write that affects them", async (context) => {
-  if (!process.env.DATABASE_URL) {
-    context.skip("DATABASE_URL is not configured");
-    return;
-  }
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
+  const { pool, cleanup } = await testDatabase(context, { max: 1 });
+  const client = await pool.connect();
   await client.query("BEGIN");
-  context.after(async () => {
+  cleanup(async () => {
     await client.query("ROLLBACK");
-    await client.end();
+    client.release();
   });
 
   const drift = async (step) => {
