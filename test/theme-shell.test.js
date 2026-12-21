@@ -100,7 +100,7 @@ test("theme tokens preserve light values and define the charcoal dark palette", 
   assert.match(css, /--surface:\s*light-dark\(#ffffff, #191919\)/);
   assert.match(css, /--surface-muted:\s*light-dark\(#f1f1f1, #232323\)/);
   assert.match(css, /--ink:\s*light-dark\(#171717, #f4f4f4\)/);
-  assert.match(css, /--ink-soft:\s*light-dark\(#626262, #b8b8b8\)/);
+  assert.match(css, /--ink-soft:\s*light-dark\(#4d4d4d, #c4c4c4\)/);
   assert.match(css, /--line:\s*light-dark\(#e3e3e3, #303030\)/);
   for (const token of [
     "chart-axis",

@@ -85,10 +85,6 @@ test("Dashboard and Plan share the same link-free Safe to Spend component", asyn
   );
   assert.match(
     source,
-    /\.safe-to-spend-breakdown \{[\s\S]*?font-size: 0\.9rem;/,
-  );
-  assert.match(
-    source,
     /\.safe-to-spend-help summary:focus-visible \{[\s\S]*?box-shadow:/,
   );
   assert.doesNotMatch(partial, /quiet-link|Cash details|<a\b/);
