@@ -151,13 +151,9 @@ test("account aliases stay in local storage and never call the backend", async (
   assert.doesNotMatch(accountAliasCode, /\bfetch\s*\(/);
 });
 
-test("account sync times are formatted in the browser timezone", async () => {
-  const [accounts, money] = await Promise.all([
-    readFile(path.resolve("app/views/accounts.ejs"), "utf8"),
-    readFile(path.resolve("app/public/js/money.js"), "utf8"),
-  ]);
+test("local date-times are formatted in the browser timezone", async () => {
+  const money = await readFile(path.resolve("app/public/js/money.js"), "utf8");
 
-  assert.match(accounts, /data-local-date-time="<%= institutionAccount\.syncedAt %>"/);
   assert.match(money, /new Intl\.DateTimeFormat\(undefined,/);
   assert.match(money, /new Date\(element\.dataset\.localDateTime\)/);
   assert.doesNotMatch(

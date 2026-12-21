@@ -862,7 +862,7 @@ test("demo account state survives an accounts page-model refresh", async () => {
   assert.doesNotMatch(response.text, /\$108,307\.21/);
 });
 
-test("accounts expose exact sync instants for local browser formatting", async () => {
+test("accounts show relative sync times with the exact instant in markup", async () => {
   const syncedAt = "2026-07-28T01:08:58.000Z";
   const html = await render("accounts", {
     pageTitle: "Accounts",
@@ -872,16 +872,13 @@ test("accounts expose exact sync instants for local browser formatting", async (
         ...demo.accounts[0],
         institution: "Chase",
         syncedAt,
-        freshness: "Synced 7/28/2026, 1:08:58 AM",
+        freshness: "Synced 2 hours ago",
       },
     ],
   });
-
   assert.match(
     html,
-    new RegExp(
-      `<time\\s+datetime="${syncedAt}"\\s+data-local-date-time="${syncedAt}"\\s+data-local-date-time-prefix="Last successful sync "`,
-    ),
+    new RegExp(`<time datetime="${syncedAt}">Synced 2 hours ago</time>`),
   );
 
   const partialHtml = await render("accounts", {
@@ -893,17 +890,11 @@ test("accounts expose exact sync instants for local browser formatting", async (
         institution: "Fidelity",
         syncedAt,
         syncStatus: "partial",
-        freshness: "Partial sync 7/28/2026, 1:08:58 AM",
+        freshness: "Partial sync 2 hours ago",
       },
     ],
   });
-  assert.match(
-    partialHtml,
-    new RegExp(
-      `<time\\s+datetime="${syncedAt}"\\s+data-local-date-time="${syncedAt}"\\s+data-local-date-time-prefix="Partial sync · "`,
-    ),
-  );
-  assert.match(partialHtml, /Partial sync 7\/28\/2026/);
+  assert.match(partialHtml, />Partial sync 2 hours ago<\/time>/);
 });
 
 test("backend account controls stay admin-only while local aliases stay available", async () => {

@@ -72,11 +72,7 @@
             <h2><%= institution %></h2>
             <p>
               <% if (institutionAccount.syncedAt) { %>
-                <time
-                  datetime="<%= institutionAccount.syncedAt %>"
-                  data-local-date-time="<%= institutionAccount.syncedAt %>"
-                  data-local-date-time-prefix="<%= institutionAccount.syncStatus === 'partial' ? 'Partial sync · ' : 'Last successful sync ' %>"
-                ><%= institutionAccount.freshness %></time>
+                <time datetime="<%= institutionAccount.syncedAt %>"><%= institutionAccount.freshness %></time>
               <% } else { %>
                 <%= institutionAccount.freshness %>
               <% } %>

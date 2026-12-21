@@ -270,6 +270,10 @@
       hour: "numeric",
       minute: "2-digit",
     });
+    const fullFormatter = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "full",
+      timeStyle: "short",
+    });
     root.querySelectorAll("[data-local-date-time]").forEach((element) => {
       const date = new Date(element.dataset.localDateTime);
       if (!Number.isFinite(date.getTime())) return;
@@ -279,7 +283,7 @@
           : exactFormatter;
       element.textContent =
         `${element.dataset.localDateTimePrefix || ""}${formatter.format(date)}`;
-      element.title = `Stored as ${date.toISOString()}`;
+      element.title = fullFormatter.format(date);
     });
   }
 
