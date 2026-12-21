@@ -7087,6 +7087,7 @@ kbd {
   margin: 0;
   font-weight: 680;
   text-align: right;
+  white-space: nowrap;
 }
 
 .safe-to-spend-breakdown {
