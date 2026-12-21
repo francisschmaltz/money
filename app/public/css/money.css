@@ -116,7 +116,8 @@
   --control-height: 28px;
   --control-pad-x: 12px;
   --control-text: var(--text-sm);
-  --control-radius: 999px;
+  --tag-radius: 999px;
+  --button-radius: var(--radius-xs);
   /* One type scale; hero figures keep their fluid clamp() sizes. */
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
@@ -788,7 +789,7 @@ h3 {
   gap: 6px;
   padding: 0 var(--control-pad-x);
   border: 1px solid transparent;
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   font-size: var(--control-text);
   font-weight: 650;
   line-height: 1.2;
@@ -1252,7 +1253,7 @@ h3 {
   gap: 5px;
   padding: 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   color: var(--ink-soft);
   font-size: var(--control-text);
   font-weight: 680;
@@ -3171,7 +3172,7 @@ h3 {
   align-items: center;
   align-self: flex-start;
   padding: 0 var(--control-pad-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   margin-top: 4px;
   background: var(--surface-muted);
   color: var(--ink-soft);
@@ -4101,7 +4102,7 @@ h3 {
   min-height: var(--control-height);
   align-items: center;
   padding: 0 var(--control-pad-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   background: var(--surface-muted);
   color: var(--ink-soft);
   font-size: var(--control-text);
@@ -4972,7 +4973,7 @@ h3 {
   align-items: center;
   padding: 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   background: var(--surface);
   color: var(--ink-soft);
   font-size: var(--control-text);
@@ -7894,7 +7895,7 @@ kbd {
   min-height: var(--control-height);
   align-items: center;
   padding: 0 var(--control-pad-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   background: color-mix(in srgb, var(--green) 12%, var(--surface));
   color: var(--green-dark);
   font-size: var(--control-text);
@@ -8952,7 +8953,7 @@ svg {
   gap: 5px;
   padding: 0 4px 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: var(--control-radius);
+  border-radius: var(--tag-radius);
   background: var(--surface);
   color: var(--ink-soft);
   font-size: var(--control-text);
