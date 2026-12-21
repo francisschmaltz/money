@@ -7,6 +7,7 @@ import request from "supertest";
 
 import { createApiRouter } from "../app/routes/api.js";
 import { createWebRouter } from "../app/routes/web.js";
+import { demoServices } from "./support/demo.js";
 
 function apiApp(financeService) {
   const app = express();
@@ -1255,7 +1256,7 @@ test("spending categories allow member reads and preserve protected admin mutati
   ]);
 });
 
-test("global search passes entity filters and demo search honors them", async () => {
+test("global search passes entity filters and seeded search honors them", async (t) => {
   let captured;
   const production = express();
   production.use(
@@ -1266,7 +1267,6 @@ test("global search passes entity filters and demo search honors them", async ()
           return { query, groups: [] };
         },
       },
-      demoMode: false,
     }),
   );
   await request(production)
@@ -1277,8 +1277,9 @@ test("global search passes entity filters and demo search honors them", async ()
     options: { entityTypes: ["manual_asset"], limit: 30 },
   });
 
+  const { financeService } = await demoServices(t);
   const demo = express();
-  demo.use(createWebRouter({ demoMode: true }));
+  demo.use(createWebRouter({ financeService }));
   const result = await request(demo)
     .get("/api/search?q=vehicle&entity_type=manual_asset")
     .expect(200);
@@ -1291,34 +1292,62 @@ test("global search passes entity filters and demo search honors them", async ()
     .expect(400);
 });
 
-test("demo transaction category filters keep the detail card and ledger aligned", async () => {
+async function demoWebApp(t) {
+  const { financeService, planningService } = await demoServices(t);
   const app = express();
   app.set(
     "views",
     fileURLToPath(new URL("../app/views/", import.meta.url)),
   );
   app.set("view engine", "ejs");
-  app.use(createWebRouter({ demoMode: true }));
+  app.use(createWebRouter({ financeService, planningService }));
+  return { app, financeService };
+}
+
+test("transaction category filters keep the detail card and ledger aligned", async (t) => {
+  const { app } = await demoWebApp(t);
 
   const result = await request(app)
-    .get("/transactions?category=Fees%20%26%20Interest")
+    .get("/transactions?category=Fees%20%26%20Interest&period=90")
     .expect(200);
 
-  assert.match(result.text, /<strong>\$116\.00<\/strong>/);
-  assert.match(result.text, /100% · 2 transactions/);
-  assert.match(result.text, /Seacomm Overdraft Fee/);
-  assert.match(result.text, /Personal Loan Interest/);
+  assert.match(
+    result.text,
+    /<strong>Fees &amp; Interest<\/strong>\s*<small>100% · 1 transaction<\/small>[\s\S]*?<strong>\$11\.60<\/strong>/,
+  );
+  assert.match(
+    result.text,
+    /<span>Posted spending<\/span><strong>\$11\.60<\/strong>/,
+  );
+  assert.match(result.text, /<strong>Interest charge<\/strong>/);
+  assert.equal(
+    (result.text.match(/class="transaction-row"/g) ?? []).length,
+    1,
+  );
   assert.doesNotMatch(result.text, /Whole Foods Market/);
 });
 
-test("legacy insight section queries still render the unified action groups", async () => {
-  const app = express();
-  app.set(
-    "views",
-    fileURLToPath(new URL("../app/views/", import.meta.url)),
+test("legacy insight section queries still render the unified action groups", async (t) => {
+  const { app, financeService } = await demoWebApp(t);
+  const page = await financeService.getPageData("insights", {
+    query: {},
+    user: { id: "demo-user" },
+  });
+  const buckets = new Set(
+    Object.values(page.insights).flat().map((insight) => insight.bucket),
   );
-  app.set("view engine", "ejs");
-  app.use(createWebRouter({ demoMode: true }));
+  const expectedSections = [
+    ["review_now", "review-now"],
+    ["spend_less", "spend-less"],
+    ["change_habit", "change-a-habit"],
+    ["investment_risk", "investment-risk"],
+  ]
+    .filter(([bucket]) => buckets.has(bucket))
+    .map(([, id]) => id);
+  assert.ok(
+    expectedSections.length > 1,
+    "the seeded insights should span several action groups",
+  );
 
   const result = await request(app)
     .get("/insights?section=weekly")
@@ -1328,9 +1357,10 @@ test("legacy insight section queries still render the unified action groups", as
     (result.text.match(/class="insight-summary card"/g) ?? []).length,
     1,
   );
-  assert.match(result.text, /id="review-now"/);
-  assert.match(result.text, /id="spend-less"/);
-  assert.match(result.text, /id="change-a-habit"/);
-  assert.match(result.text, /id="investment-risk"/);
+  assert.deepEqual(
+    [...result.text.matchAll(/<section id="([^"]+)" class="insight-family"/g)]
+      .map((match) => match[1]),
+    expectedSections,
+  );
   assert.doesNotMatch(result.text, /role="tablist"|data-tab-panel/);
 });

@@ -1,3 +1,19 @@
+import { dateTimeFormat } from "../intl.js";
+import {
+  axisLabels,
+  freshnessLabel,
+  relativeTimeLabel,
+  shortDate,
+} from "../dates.js";
+import {
+  HttpError,
+  badRequest,
+  conflict,
+  forbidden,
+  notFound,
+} from "../httpError.js";
+
+export { freshnessLabel, relativeTimeLabel };
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
@@ -17,6 +33,7 @@ import {
   splitHoldingEquity,
 } from "./analytics.js";
 import { formatMinorMoney } from "../currency.js";
+import { withReadScope } from "../db/readScope.js";
 import { log } from "../log.js";
 import {
   canonicalTransactionCategory,
@@ -47,7 +64,10 @@ import {
   buildCreditScoreSummary,
   CREDIT_SCORE_PRESETS,
 } from "./creditScoreTracking.js";
-import { expandTransactionsWithSplits } from "./planningAnalytics.js";
+import {
+  expandTransactionsWithSplits,
+  workspaceWallClock,
+} from "./planningAnalytics.js";
 import { effectiveTransactionName } from "./transactionNames.js";
 
 const CATEGORY_COLORS = [
@@ -129,9 +149,21 @@ export class FinanceService {
     return context.freshness;
   }
 
+  // Calendar periods (today, this month, default ranges) follow the
+  // workspace's local day; timestamps such as data_as_of keep the real clock.
+  async #calendarNow() {
+    const timeZone = await optionalRepositoryCall(
+      this.#repository,
+      "getWorkspaceTimezone",
+      "UTC",
+      this.#workspaceId,
+    );
+    return workspaceWallClock(this.#now(), timeZone);
+  }
+
   async getFinanceOverview({ asOf, as_of } = {}) {
     const requestedAsOf = asOf ?? as_of ?? null;
-    const runtimeNow = this.#now();
+    const runtimeNow = await this.#calendarNow();
     const effectiveNow = parseAsOf(requestedAsOf, runtimeNow);
     const historical =
       requestedAsOf != null &&
@@ -172,7 +204,9 @@ export class FinanceService {
         : this.#repository.getHoldings(this.#workspaceId),
       historical
         ? []
-        : this.#repository.listRecurringStreams(this.#workspaceId),
+        : this.#repository.listRecurringStreams(this.#workspaceId, {
+            includeInactive: false,
+          }),
       this.#dataFreshness(),
       historical
         ? optionalRepositoryCall(
@@ -278,7 +312,7 @@ export class FinanceService {
   }
 
   async listAccounts(options = {}) {
-    const runtimeNow = this.#now();
+    const runtimeNow = await this.#calendarNow();
     const accountType =
       options.accountType ?? options.account_type ?? "all";
     const institutionId =
@@ -393,7 +427,7 @@ export class FinanceService {
   }
 
   async getCreditSummary(options = {}) {
-    const now = this.#now();
+    const now = await this.#calendarNow();
     const period = dashboardHistoryPeriod(
       options.period ?? "1m",
       now,
@@ -601,7 +635,7 @@ export class FinanceService {
   }
 
   async getSpendingSummary(options = {}) {
-    const effectiveNow = this.#now();
+    const effectiveNow = await this.#calendarNow();
     const periodName = options.period ?? "month";
     const current = resolvePeriod(
       periodName,
@@ -710,7 +744,7 @@ export class FinanceService {
       options.period ?? "month",
       options.startOn ?? options.start_date,
       options.endOn ?? options.end_date,
-      this.#now(),
+      await this.#calendarNow(),
     );
     const interval = options.interval ?? "week";
     const accountId = options.accountId ?? options.account_id ?? null;
@@ -824,13 +858,11 @@ export class FinanceService {
       (stream) => stream.currency_code !== this.#currency,
     ).length;
     const hasMore = offset + limit < filtered.length;
-    const recurringPayments = page.map(recurringCard);
     const data = {
       kind,
       monthly_equivalent: money(totalMonthly, this.#currency),
       annual_equivalent: money(totalMonthly * 12, this.#currency),
-      recurring_payments: recurringPayments,
-      streams: recurringPayments,
+      recurring_payments: page.map(recurringCard),
       page_info: {
         has_more: hasMore,
         next_cursor: hasMore
@@ -858,10 +890,11 @@ export class FinanceService {
   }
 
   async getNetWorthHistory(options = {}) {
+    const today = await this.#calendarNow();
     const startOn =
-      options.startOn ?? options.start_date ?? shiftDateOnly(this.#now(), -365);
+      options.startOn ?? options.start_date ?? shiftDateOnly(today, -365);
     const endOn =
-      options.endOn ?? options.end_date ?? shiftDateOnly(this.#now(), 1);
+      options.endOn ?? options.end_date ?? shiftDateOnly(today, 1);
     const interval = options.interval ?? "week";
     const limit = bounded(options.limit, 52, 366);
     const includeComponents = options.includeComponents === true;
@@ -946,12 +979,13 @@ export class FinanceService {
         options.scope ??
         "include",
     );
+    const today = await this.#calendarNow();
     const startOn =
       options.startOn ??
       options.start_date ??
-      portfolioPeriodStart(period, this.#now());
+      portfolioPeriodStart(period, today);
     const endOn =
-      options.endOn ?? options.end_date ?? shiftDateOnly(this.#now(), 1);
+      options.endOn ?? options.end_date ?? shiftDateOnly(today, 1);
     const accountId = options.accountId ?? options.account_id ?? null;
     const holdingsLimit = bounded(
       options.holdingsLimit ?? options.holdings_limit,
@@ -1101,7 +1135,7 @@ export class FinanceService {
       investmentTransactions,
       pendingBalances,
       currency: this.#currency,
-      now: this.#now(),
+      now: today,
       investmentHistoryComplete: !freshness.partial,
       retirementScope,
     });
@@ -1147,8 +1181,10 @@ export class FinanceService {
     });
   }
 
-  async getFinanceInsights(options = {}) {
-    return this.#getFinanceInsights(options);
+  async getFinanceInsights(options = {}, delivery = {}) {
+    return this.#getFinanceInsights(options, {
+      findingsOnly: delivery.findingsOnly === true,
+    });
   }
 
   async getTransactionDetail({ transaction_id } = {}) {
@@ -1264,22 +1300,27 @@ export class FinanceService {
     return this.#result({ data: { finding }, freshness, title: finding.title, path: `/insights?finding=${encodeURIComponent(id)}`, summary: finding.explanation });
   }
 
+  // Page models render findings only; findingsOnly skips the section
+  // summaries and narratives (and the portfolio and recurring reads behind
+  // them) that only the API and MCP return.
   async #getFinanceInsights(
     options = {},
-    { pageDelivery = false } = {},
+    { pageDelivery = false, findingsOnly = false } = {},
   ) {
     const section = options.section ?? "all";
     if (
       !["weekly", "investments", "subscriptions", "all"].includes(section)
     ) {
-      throw new TypeError(
+      throw badRequest(
         "section must be weekly, investments, subscriptions, or all",
       );
     }
-    const includeNarratives = booleanOption(
-      options.includeNarratives ?? options.include_narratives,
-      true,
-    );
+    const includeNarratives =
+      !findingsOnly &&
+      booleanOption(
+        options.includeNarratives ?? options.include_narratives,
+        true,
+      );
     const limit = bounded(
       options.limitPerSection ?? options.limit_per_section,
       10,
@@ -1331,11 +1372,12 @@ export class FinanceService {
       section === "all"
         ? ["weekly", "investments", "subscriptions"]
         : [section];
+    const withSummaries = !findingsOnly && !requestedAsOf;
     const [portfolioSummary, recurringSummary] = await Promise.all([
-      !requestedAsOf && families.includes("investments")
+      withSummaries && families.includes("investments")
         ? this.getPortfolioSummary({ period: "1m", holdingsLimit: 30 })
         : null,
-      !requestedAsOf && families.includes("subscriptions")
+      withSummaries && families.includes("subscriptions")
         ? this.listRecurringPayments({
             kind: "subscriptions",
             status: "active",
@@ -1353,21 +1395,25 @@ export class FinanceService {
         ...(family === "weekly"
           ? {
               period: completedWeeklyPeriods(effectiveAsOf),
-              summary: weeklyInsightSummary(allFamilyFindings),
+              ...(findingsOnly
+                ? {}
+                : { summary: weeklyInsightSummary(allFamilyFindings) }),
             }
-          : family === "investments"
-            ? {
-                summary: investmentInsightSummary(
-                  portfolioSummary?.data,
-                  allFamilyFindings,
-                ),
-              }
-            : {
-                summary: subscriptionInsightSummary(
-                  recurringSummary?.data,
-                  allFamilyFindings,
-                ),
-              }),
+          : findingsOnly
+            ? {}
+            : family === "investments"
+              ? {
+                  summary: investmentInsightSummary(
+                    portfolioSummary?.data,
+                    allFamilyFindings,
+                  ),
+                }
+              : {
+                  summary: subscriptionInsightSummary(
+                    recurringSummary?.data,
+                    allFamilyFindings,
+                  ),
+                }),
         findings: familyFindings,
         finding_count: allFamilyFindings.length,
         returned_finding_count: familyFindings.length,
@@ -1463,6 +1509,7 @@ export class FinanceService {
       { entityTypes, limit },
     );
     const groups = new Map();
+    const now = await this.#calendarNow();
     for (const result of results) {
       const label = {
         transaction: "Transactions",
@@ -1475,7 +1522,7 @@ export class FinanceService {
       items.push({
         ...(options.includeEntityIds ? { entity_type: result.entity_type, entity_id: result.entity_id } : {}),
         title: result.title,
-        meta: result.subtitle ?? "",
+        meta: searchResultMeta(result.subtitle, now),
         url: searchResultUrl(result),
         icon: entityIcon(result.entity_type),
       });
@@ -1510,7 +1557,7 @@ export class FinanceService {
         ? null
         : boundedText(rawQuery, "q", 120);
     if (!transactionId && !query) {
-      throw new TypeError("transaction_id or q is required");
+      throw badRequest("transaction_id or q is required");
     }
     const result = await this.#repository.findTransactionMatches(
       this.#workspaceId,
@@ -1547,7 +1594,7 @@ export class FinanceService {
       typeof rawChanges !== "object" ||
       Array.isArray(rawChanges)
     ) {
-      throw new TypeError("changes must be an object");
+      throw badRequest("changes must be an object");
     }
     const allowedChanges = new Set([
       "display_name",
@@ -1567,7 +1614,7 @@ export class FinanceService {
         (key) => !allowedChanges.has(key),
       )
     ) {
-      throw new TypeError("Unsupported transaction change");
+      throw badRequest("Unsupported transaction change");
     }
     const changes = {};
     const hasDisplayName =
@@ -1607,7 +1654,7 @@ export class FinanceService {
         ? rawChanges[snakeCase]
         : rawChanges[camelCase];
       if (typeof value !== "boolean") {
-        throw new TypeError(`${snakeCase} must be a boolean`);
+        throw badRequest(`${snakeCase} must be a boolean`);
       }
       changes[camelCase] = value;
     }
@@ -1619,7 +1666,7 @@ export class FinanceService {
         rawChanges.cash_flow_role ?? rawChanges.cashFlowRole ?? "",
       ).trim();
       if (!CASH_FLOW_ROLES.has(value)) {
-        throw new TypeError(
+        throw badRequest(
           "cash_flow_role must be spending, obligation, or transfer",
         );
       }
@@ -1636,14 +1683,14 @@ export class FinanceService {
           : rawChanges.budgetMonthOffset,
       );
       if (![-1, 0, 1].includes(value)) {
-        throw new TypeError(
+        throw badRequest(
           "budget_month_offset must be -1, 0, or 1",
         );
       }
       changes.budgetMonthOffset = value;
     }
     if (!Object.keys(changes).length) {
-      throw new TypeError("At least one transaction change is required");
+      throw badRequest("At least one transaction change is required");
     }
 
     const updated = await this.#repository.batchEditTransactions(
@@ -1929,11 +1976,11 @@ export class FinanceService {
   async updateTransactionClassification(input) {
     const transactionId =
       input.transactionId ?? input.transaction_id;
-    if (!transactionId) throw new TypeError("transaction_id is required");
+    if (!transactionId) throw badRequest("transaction_id is required");
     const cashFlowRole =
       input.cashFlowRole ?? input.cash_flow_role ?? null;
     if (cashFlowRole != null && !CASH_FLOW_ROLES.has(cashFlowRole)) {
-      throw new TypeError(
+      throw badRequest(
         "cash_flow_role must be spending, obligation, or transfer",
       );
     }
@@ -1960,9 +2007,7 @@ export class FinanceService {
         },
       );
     if (!updated) {
-      const error = new Error("Transaction not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Transaction not found");
     }
     await this.#enqueueRecompute();
     return { updated: true, transaction_id: transactionId };
@@ -2041,7 +2086,7 @@ export class FinanceService {
 
   async getCreditScoreSummary(options = {}) {
     const now = this.#now();
-    const currentOn = dateOnly(now);
+    const currentOn = dateOnly(await this.#calendarNow());
     const period = ["1w", "1m", "1y", "all"].includes(options.period)
       ? options.period
       : "1y";
@@ -2078,21 +2123,22 @@ export class FinanceService {
     });
     const contributorCount = data.household.contributor_count;
     const score = data.household.average_score;
+    const freshness = {
+      data_as_of: now.toISOString(),
+      partial: false,
+      warnings: [],
+    };
     return this.#result({
       data,
-      freshness: {
-        data_as_of: now.toISOString(),
-        partial: false,
-        warnings: [],
-      },
+      freshness,
       warnings: data.warnings.map((warning) => warning.message),
       title: "Tracked credit scores",
       subtitle: data.period.label,
       path: `/credit?period=${data.period.name}`,
       summary:
         score == null
-          ? "No manually tracked credit scores have been entered. This tracking metric is not a lender or underwriting score."
-          : `The manually tracked household average is ${score} across ${contributorCount} contributor${contributorCount === 1 ? "" : "s"}. It is not a lender or underwriting score.`,
+          ? `No manually tracked credit scores have been entered. This tracking metric is not a lender or underwriting score. ${freshnessSentence(freshness)}`
+          : `The manually tracked household average is ${score} across ${contributorCount} contributor${contributorCount === 1 ? "" : "s"}. It is not a lender or underwriting score. ${freshnessSentence(freshness)}`,
     });
   }
 
@@ -2149,7 +2195,7 @@ export class FinanceService {
       {
         sourceId,
         ownerUserId,
-        archivedOn: dateOnly(this.#now()),
+        archivedOn: dateOnly(await this.#calendarNow()),
       },
     );
     if (!source) {
@@ -2173,7 +2219,7 @@ export class FinanceService {
       input.observedOn ?? input.observed_on,
       "observed_on",
     );
-    if (observedOn > dateOnly(this.#now())) {
+    if (observedOn > dateOnly(await this.#calendarNow())) {
       throw badRequest("observed_on cannot be in the future");
     }
     const score = Number(input.score);
@@ -2213,9 +2259,7 @@ export class FinanceService {
       findingId,
     );
     if (!finding) {
-      const error = new Error("Insight finding not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight finding not found");
     }
     if (["report_incorrect", "mark_bad"].includes(action)) {
       const streamIds = finding.evidence
@@ -2274,7 +2318,7 @@ export class FinanceService {
         "delete",
       ].includes(action)
     ) {
-      throw new TypeError("Unsupported insight action");
+      throw badRequest("Unsupported insight action");
     }
 
     if (["review", "recategorize"].includes(action)) {
@@ -2292,9 +2336,7 @@ export class FinanceService {
         },
       );
     if (!updated) {
-      const error = new Error("Insight finding not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight finding not found");
     }
     if (action === "restore") {
       await this.#repository.clearRecurringClassificationFromFinding?.(
@@ -2569,7 +2611,7 @@ export class FinanceService {
 
   async updateInsightRule(input) {
     const ruleId = input.ruleId ?? input.rule_id;
-    if (!ruleId) throw new TypeError("rule_id is required");
+    if (!ruleId) throw badRequest("rule_id is required");
     const definition = insightRuleDefinition(ruleId);
     const settings =
       input.settings === undefined
@@ -2603,9 +2645,7 @@ export class FinanceService {
       );
     }
     if (!updated) {
-      const error = new Error("Insight rule not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight rule not found");
     }
     await this.#enqueueRecompute();
     return { updated: true, rule: updated };
@@ -2623,10 +2663,7 @@ export class FinanceService {
     if (
       typeof this.#repository.updateInsightSettings !== "function"
     ) {
-      const error = new Error("Insight settings are unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "Insight settings are unavailable.");
     }
     const settings = await this.#repository.updateInsightSettings(
       this.#workspaceId,
@@ -2831,10 +2868,7 @@ export class FinanceService {
     if (
       typeof this.#repository.upsertInsightLlmSettings !== "function"
     ) {
-      const error = new Error("LLM ranking settings are unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "LLM ranking settings are unavailable.");
     }
     const result = await this.#repository.upsertInsightLlmSettings(
       this.#workspaceId,
@@ -2953,10 +2987,7 @@ export class FinanceService {
     if (typeof this.#narrativeService?.[method] === "function") {
       return this.#narrativeService;
     }
-    const error = new Error("LLM ranking is not configured.");
-    error.statusCode = 503;
-    error.expose = true;
-    throw error;
+    throw new HttpError(503, "LLM ranking is not configured.");
   }
 
   async forceRunInsights(_input = {}, actor = null) {
@@ -2975,10 +3006,7 @@ export class FinanceService {
       };
     }
     if (!this.#jobQueue) {
-      const error = new Error("The insights worker is unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "The insights worker is unavailable.");
     }
     const job = await this.#jobQueue.enqueue(
       "finance.detect_recurring",
@@ -3000,10 +3028,7 @@ export class FinanceService {
     if (
       typeof this.#repository.clearInsightOutput !== "function"
     ) {
-      const error = new Error("Insight storage is unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "Insight storage is unavailable.");
     }
     const deleted = await this.#repository.clearInsightOutput(
       this.#workspaceId,
@@ -3098,6 +3123,7 @@ export class FinanceService {
           input.includeMerged ?? input.include_merged,
           false,
         ),
+        includeCounts: true,
       },
     );
     return { categories };
@@ -3427,10 +3453,14 @@ export class FinanceService {
     return { selectedTransaction };
   }
 
+  async getFreshnessLabel() {
+    return freshnessLabel(await this.#dataFreshness(), this.#now());
+  }
+
   async getPageData(view, request = {}) {
     if (!this.#pageReadContext.getStore()) {
       return this.#pageReadContext.run({}, () =>
-        this.getPageData(view, request),
+        withReadScope(() => this.getPageData(view, request)),
       );
     }
     const query = request.query ?? {};
@@ -3449,9 +3479,11 @@ export class FinanceService {
         ],
       );
       return {
-        freshness: freshnessLabel({
-          data_as_of: portfolio.data_as_of,
-        }),
+        freshness: freshnessLabel(
+          { data_as_of: portfolio.data_as_of },
+          this.#now(),
+        ),
+        freshnessSource: { data_as_of: portfolio.data_as_of },
         overview: {
           portfolio: portfolio.data.total_value,
         },
@@ -3465,6 +3497,9 @@ export class FinanceService {
         portfolioSeries: portfolio.data.series.map(
           (point) => point.value.amount_minor,
         ),
+        portfolioSeriesLabels: axisLabels(
+          portfolio.data.series.map((point) => point.timestamp),
+        ),
         portfolioData: portfolio.data,
         selectedHolding: selectPortfolioHolding(
           webHoldings,
@@ -3474,7 +3509,13 @@ export class FinanceService {
     }
     const freshness = await this.#dataFreshness();
     const base = {
-      freshness: freshnessLabel(freshness),
+      freshness: freshnessLabel(freshness, this.#now()),
+      // Cached models keep the inputs so the label is redrawn per request.
+      freshnessSource: {
+        last_synced_at: freshness.last_synced_at ?? null,
+        data_as_of: freshness.data_as_of ?? null,
+        attention_count: freshness.attention_count ?? 0,
+      },
     };
     if (view === "settings") {
       const [
@@ -3500,7 +3541,7 @@ export class FinanceService {
           "listSpendingCategories",
           [],
           this.#workspaceId,
-          { includeMerged: true },
+          { includeMerged: true, includeCounts: true },
         ),
         optionalRepositoryCall(
           this.#repository,
@@ -3580,7 +3621,7 @@ export class FinanceService {
         manualAssets: manualAssets.map(webManualAsset),
         accounts: flattenAccountGroups(
           accounts.data.groups,
-        ).map(webAccount),
+        ).map((account) => webAccount(account, this.#now())),
         transactionTags,
         transactionRules: cleanupRuleResult.rules,
         transactionCleanup,
@@ -3594,7 +3635,10 @@ export class FinanceService {
       const requestedCategory =
         query.category_id ?? query.category ?? null;
       const requestedMerchant = query.merchant ?? null;
-      const periodSelection = resolveTransactionPeriod(query, this.#now());
+      const periodSelection = resolveTransactionPeriod(
+        query,
+        await this.#calendarNow(),
+      );
       const periods = periodSelection.period;
       const sort = normalizeTransactionSort(query.sort);
       const duration = daysBetween(
@@ -3761,7 +3805,7 @@ export class FinanceService {
           },
         ),
         accounts: accounts.map((account) =>
-          webAccount(accountCard(account)),
+          webAccount(accountCard(account), this.#now()),
         ),
         categories: categoryDefinitions.length
           ? categoryDefinitions.map((category) => ({
@@ -3852,7 +3896,7 @@ export class FinanceService {
         this.getCreditScoreSummary({
           period,
           currentUserId: request.user?.id ?? null,
-        }).catch((error) => {
+        }).catch(async (error) => {
           creditScoresUnavailable = true;
           log("error", "Tracked credit score refresh failed", {
             requestId: request.id ?? null,
@@ -3864,7 +3908,7 @@ export class FinanceService {
           return {
             data: unavailableCreditScoreData({
               period,
-              currentOn: dateOnly(this.#now()),
+              currentOn: dateOnly(await this.#calendarNow()),
             }),
           };
         }),
@@ -3886,7 +3930,9 @@ export class FinanceService {
       return {
         ...base,
         overview: webOverview(overview.data),
-        accounts: flattenAccountGroups(accounts.data.groups).map(webAccount),
+        accounts: flattenAccountGroups(accounts.data.groups).map((account) =>
+          webAccount(account, this.#now()),
+        ),
         manualAssets: accounts.data.manual_assets.map(webManualAsset),
       };
     }
@@ -3898,7 +3944,7 @@ export class FinanceService {
           limitPerSection: 25,
           view: insightView,
         },
-        { pageDelivery: true },
+        { pageDelivery: true, findingsOnly: true },
       );
       const mappedInsights = webInsights(insights.data);
       return {
@@ -3921,11 +3967,9 @@ export class FinanceService {
             .find((finding) => finding.id === query.finding) ?? null,
       };
     }
-    const dashboardPeriod = dashboardHistoryPeriod(
-      query.period,
-      this.#now(),
-    );
-    const previousMonthToDate = priorMonthToDatePeriod(this.#now());
+    const today = await this.#calendarNow();
+    const dashboardPeriod = dashboardHistoryPeriod(query.period, today);
+    const previousMonthToDate = priorMonthToDatePeriod(today);
     const [
       overview,
       spending,
@@ -3941,7 +3985,10 @@ export class FinanceService {
           previousStartOn: previousMonthToDate.start_on,
           previousEndOn: previousMonthToDate.end_on,
         }),
-        this.getFinanceInsights({ section: "all", limitPerSection: 10 }),
+        this.getFinanceInsights(
+          { section: "all", limitPerSection: 10 },
+          { findingsOnly: true },
+        ),
         this.listTransactions({ limit: 6 }),
         this.getNetWorthHistory({
           startOn: dashboardPeriod.start_on,
@@ -3959,7 +4006,7 @@ export class FinanceService {
       ]);
     const webOverviewData = webOverview(overview.data);
     const currentWealthPoint = {
-      timestamp: dateOnly(this.#now()),
+      timestamp: dateOnly(today),
       cash_balance: overview.data.cash_balance,
       short_term_worth: overview.data.short_term_worth,
       retirement_assets: overview.data.retirement_assets,
@@ -4031,8 +4078,8 @@ export class FinanceService {
           (point) => point.net_worth.amount_minor,
         ),
       },
-      wealthLabels: displayedWealthHistory.map(
-        (point) => point.timestamp,
+      wealthLabels: axisLabels(
+        displayedWealthHistory.map((point) => point.timestamp),
       ),
       dashboardPeriod: {
         name: dashboardPeriod.name,
@@ -4046,7 +4093,7 @@ export class FinanceService {
         spending.data.trend,
       ),
       spendingTrendDirection: spending.data.trend.direction,
-      currentPeriodLabel: formatMonth(this.#now()),
+      currentPeriodLabel: formatMonth(today),
     };
   }
 
@@ -4702,14 +4749,14 @@ function transactionCategorySubtreeFilter(
 function parseAsOf(value, fallback) {
   if (!value) return fallback;
   const parsed = new Date(value);
-  if (!Number.isFinite(parsed.getTime())) throw new TypeError("Invalid as_of");
+  if (!Number.isFinite(parsed.getTime())) throw badRequest("Invalid as_of");
   return parsed;
 }
 
 function resolvePeriod(name, startOn, endOn, now) {
   if (name === "custom") {
     if (!startOn || !endOn) {
-      throw new TypeError("custom period requires start and end dates");
+      throw badRequest("custom period requires start and end dates");
     }
     return { start_on: dateOnly(startOn), end_on: dateOnly(endOn) };
   }
@@ -4894,7 +4941,7 @@ function portfolioScope(value) {
   };
   const result = scopes[normalized];
   if (!result) {
-    throw new TypeError(
+    throw badRequest(
       "retirement_scope must be include, exclude, or only",
     );
   }
@@ -4977,7 +5024,7 @@ function decodeOffsetCursor(cursor, kind) {
     }
     return parsed.offset;
   } catch {
-    throw new TypeError(`Invalid ${kind} cursor`);
+    throw badRequest(`Invalid ${kind} cursor`);
   }
 }
 
@@ -4994,20 +5041,20 @@ function validateTransactionIds(value) {
     value.length < 1 ||
     value.length > 100
   ) {
-    throw new TypeError(
+    throw badRequest(
       "transaction_ids must contain between 1 and 100 IDs",
     );
   }
   const ids = value.map((id) => requiredId(id, "transaction_id"));
   if (new Set(ids).size !== ids.length) {
-    throw new TypeError("transaction_ids must be unique");
+    throw badRequest("transaction_ids must be unique");
   }
   return ids;
 }
 
 function validateTransactionTags(value) {
   if (!Array.isArray(value) || value.length > 20) {
-    throw new TypeError("tags must be an array with at most 20 names");
+    throw badRequest("tags must be an array with at most 20 names");
   }
   const tags = value.map((tag) => boundedText(tag, "tag", 64));
   const normalized = tags.map((tag) =>
@@ -5022,7 +5069,7 @@ function validateTransactionTags(value) {
     normalized.some((tag) => !tag || tag.length > 64) ||
     new Set(normalized).size !== normalized.length
   ) {
-    throw new TypeError("tags must be unique names");
+    throw badRequest("tags must be unique names");
   }
   return tags;
 }
@@ -5031,17 +5078,17 @@ function transactionCleanupRuleMutation(input) {
   const matcher = input.matcher;
   const changes = input.changes;
   if (!matcher || typeof matcher !== "object" || Array.isArray(matcher)) {
-    throw new TypeError("matcher must be an object");
+    throw badRequest("matcher must be an object");
   }
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
-    throw new TypeError("changes must be an object");
+    throw badRequest("changes must be an object");
   }
   if (
     Object.keys(matcher).some(
       (key) => !["field", "mode", "value", "amount"].includes(key),
     )
   ) {
-    throw new TypeError("Unsupported cleanup matcher field");
+    throw badRequest("Unsupported cleanup matcher field");
   }
   if (
     Object.keys(changes).some(
@@ -5057,18 +5104,18 @@ function transactionCleanupRuleMutation(input) {
         ].includes(key),
     )
   ) {
-    throw new TypeError("Unsupported cleanup rule change");
+    throw badRequest("Unsupported cleanup rule change");
   }
 
   const matchField = matcher.field;
   if (
     !["normalized_merchant", "normalized_name"].includes(matchField)
   ) {
-    throw new TypeError("matcher.field is not supported");
+    throw badRequest("matcher.field is not supported");
   }
   const matchMode = matcher.mode ?? "exact";
   if (!["exact", "contains"].includes(matchMode)) {
-    throw new TypeError("matcher.mode is not supported");
+    throw badRequest("matcher.mode is not supported");
   }
   const rawMatchValue = boundedText(
     matcher.value,
@@ -5080,12 +5127,12 @@ function transactionCleanupRuleMutation(input) {
       ? normalizeMerchant(rawMatchValue)
       : normalizeTransactionName(rawMatchValue);
   if (!matchValue || matchValue.length > 160) {
-    throw new TypeError(
+    throw badRequest(
       "matcher.value must produce between 1 and 160 normalized characters",
     );
   }
   if (matchMode === "contains" && matchValue.length < 3) {
-    throw new TypeError(
+    throw badRequest(
       "contains matchers require at least 3 normalized characters",
     );
   }
@@ -5099,24 +5146,24 @@ function transactionCleanupRuleMutation(input) {
   if (Object.hasOwn(matcher, "amount")) {
     const amount = matcher.amount;
     if (!amount || typeof amount !== "object" || Array.isArray(amount)) {
-      throw new TypeError("matcher.amount must be an object");
+      throw badRequest("matcher.amount must be an object");
     }
     if (
       Object.keys(amount).some(
         (key) => !["operator", "amount_minor", "amountMinor"].includes(key),
       )
     ) {
-      throw new TypeError("Unsupported cleanup amount matcher field");
+      throw badRequest("Unsupported cleanup amount matcher field");
     }
     const amountOperator = String(amount.operator ?? "").trim();
     if (!["exact", "less_than", "more_than"].includes(amountOperator)) {
-      throw new TypeError(
+      throw badRequest(
         "matcher.amount.operator must be exact, less_than, or more_than",
       );
     }
     const amountMinor = Number(amount.amount_minor ?? amount.amountMinor);
     if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) {
-      throw new TypeError("matcher.amount.amount_minor must be a positive integer");
+      throw badRequest("matcher.amount.amount_minor must be a positive integer");
     }
     result.matchAmountOperator = amountOperator;
     result.matchAmountMinor = amountMinor;
@@ -5152,7 +5199,7 @@ function transactionCleanupRuleMutation(input) {
       .trim()
       .toLowerCase();
     if (!CASH_FLOW_ROLES.has(cashFlowRole)) {
-      throw new TypeError(
+      throw badRequest(
         "cash_flow_role must be spending, obligation, or transfer",
       );
     }
@@ -5163,7 +5210,7 @@ function transactionCleanupRuleMutation(input) {
   }
   if (input.enabled !== undefined) {
     if (typeof input.enabled !== "boolean") {
-      throw new TypeError("enabled must be a boolean");
+      throw badRequest("enabled must be a boolean");
     }
     result.enabled = input.enabled;
   }
@@ -5280,18 +5327,11 @@ function isCleanupRuleConflict(error) {
 }
 
 function cleanupRuleConflict() {
-  const error = new Error(
-    "A cleanup rule already uses this matcher",
-  );
-  error.statusCode = 409;
-  return error;
+  return conflict("A cleanup rule already uses this matcher");
 }
 
 function categoryConflict(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.expose = true;
-  return error;
+  return conflict(message);
 }
 
 function spendingClassification(value) {
@@ -5335,7 +5375,7 @@ function formatTrend(trend) {
 }
 
 function formatMonth(date) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
@@ -5346,12 +5386,6 @@ function freshnessSentence(freshness) {
   return freshness.data_as_of
     ? `Data as of ${new Date(freshness.data_as_of).toISOString()}.`
     : "No successful account sync has completed yet.";
-}
-
-function freshnessLabel(freshness) {
-  return freshness.data_as_of
-    ? `Updated ${new Date(freshness.data_as_of).toLocaleString("en-US", { timeZone: "UTC", timeZoneName: "short" })}`
-    : "Waiting for first sync";
 }
 
 function insightTitle(section) {
@@ -5681,7 +5715,7 @@ function formatPeriodRange(period) {
 }
 
 function formatShortDate(value, { year = false } = {}) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     ...(year ? { year: "numeric" } : {}),
@@ -5946,12 +5980,19 @@ function transactionCleanupRow(transaction, fallbackCurrency) {
   };
 }
 
-function webAccount(account) {
+function webAccount(account, now = new Date()) {
   return {
     id: account.id,
     institution: account.institution_name ?? "Other",
     name: account.name,
     type: account.subtype ?? account.type,
+    typeLabel: sentenceCase(account.subtype ?? account.type ?? "account"),
+    balanceCaption:
+      {
+        loan: "Owed",
+        credit: "Balance",
+        investment: "Market value",
+      }[account.type] ?? "Balance",
     balanceGroup: account.balance_group,
     balanceGroupOverride:
       account.balance_group_override ?? null,
@@ -5965,15 +6006,21 @@ function webAccount(account) {
         ? null
         : account.freshness.synced_at ?? null,
     syncStatus: account.freshness.status,
+    syncLabel: account.freshness.status === "partial" ? "Partial sync" : "Synced",
     freshness:
       account.ingestion_method === "csv"
         ? account.freshness.posted_through_on
-          ? `Posted through ${account.freshness.posted_through_on}`
+          ? `Posted through ${shortDate(account.freshness.posted_through_on, now)}`
           : "No posted transactions imported"
         : account.freshness.synced_at
-          ? `${account.freshness.status === "partial" ? "Partial sync" : "Synced"} ${new Date(account.freshness.synced_at).toLocaleString()}`
+          ? `${account.freshness.status === "partial" ? "Partial sync" : "Synced"} ${relativeTimeLabel(account.freshness.synced_at, now)}`
           : "Not synced",
   };
+}
+
+function sentenceCase(value) {
+  const words = String(value).replaceAll("_", " ").trim();
+  return words ? `${words[0].toUpperCase()}${words.slice(1)}` : words;
 }
 
 function webManualAsset(asset) {
@@ -6010,7 +6057,7 @@ function webRecurring(stream) {
     annual: stream.annual_equivalent,
     icon: "ph-repeat",
     state: stream.status,
-    next: stream.next_estimated_date ?? "unknown",
+    next: shortDate(stream.next_estimated_date) ?? "unknown",
     type: stream.type,
     cashFlowRole: stream.cash_flow_role ?? "spending",
     category: stream.category ?? null,
@@ -6112,7 +6159,7 @@ function compactPeriodRange(period) {
   const end = new Date(
     `${shiftDateOnly(period.end_on, -1)}T00:00:00.000Z`,
   );
-  const startText = new Intl.DateTimeFormat("en-US", {
+  const startText = dateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -6120,11 +6167,11 @@ function compactPeriodRange(period) {
   const endText =
     start.getUTCFullYear() === end.getUTCFullYear() &&
     start.getUTCMonth() === end.getUTCMonth()
-      ? new Intl.DateTimeFormat("en-US", {
+      ? dateTimeFormat("en-US", {
           day: "numeric",
           timeZone: "UTC",
         }).format(end)
-      : new Intl.DateTimeFormat("en-US", {
+      : dateTimeFormat("en-US", {
           month: "short",
           day: "numeric",
           timeZone: "UTC",
@@ -6192,6 +6239,29 @@ function searchResultUrl(result) {
   }[result.entity_type] ?? "/";
 }
 
+const SEARCH_META_LABELS = {
+  depository: "Cash",
+  credit: "Credit card",
+  loan: "Loan",
+  investment: "Investment",
+  better_habits: "Habit change",
+};
+
+export function searchResultMeta(subtitle, now = new Date()) {
+  if (!subtitle) return "";
+  return String(subtitle)
+    .split(" · ")
+    .map((segment) => {
+      const value = segment.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return shortDate(value, now);
+      if (/^\d{4}$/.test(value)) return `••${value}`;
+      if (SEARCH_META_LABELS[value]) return SEARCH_META_LABELS[value];
+      return /^[a-z]+(_[a-z]+)*$/.test(value) ? sentenceCase(value) : value;
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function entityIcon(type) {
   return {
     transaction: "ph-receipt",
@@ -6220,7 +6290,7 @@ function validatedBalanceGroup(value) {
     "excluded",
   ]);
   if (typeof value !== "string" || !groups.has(value)) {
-    throw new TypeError("Invalid balance_group");
+    throw badRequest("Invalid balance_group");
   }
   return value;
 }
@@ -6253,7 +6323,7 @@ function manualAssetMutation(
         "other",
       ].includes(assetType)
     ) {
-      throw new TypeError("Invalid asset_type");
+      throw badRequest("Invalid asset_type");
     }
     result.assetType = assetType;
   }
@@ -6272,14 +6342,14 @@ function manualAssetMutation(
       typeof currency !== "string" ||
       !/^[A-Z]{3}$/.test(currency)
     ) {
-      throw new TypeError("currency_code must be an ISO-4217 code");
+      throw badRequest("currency_code must be an ISO-4217 code");
     }
     result.currencyCode = currency;
   }
   if (requireIdentity || has("valueMinor", "value_minor")) {
     const value = read("valueMinor", "value_minor");
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new TypeError(
+      throw badRequest(
         "value_minor must be a non-negative safe integer",
       );
     }
@@ -6295,7 +6365,7 @@ function manualAssetMutation(
     has("valueMinor", "value_minor") &&
     !has("valuedOn", "valued_on")
   ) {
-    throw new TypeError(
+    throw badRequest(
       "valued_on is required when value_minor changes",
     );
   }
@@ -6303,7 +6373,7 @@ function manualAssetMutation(
     has("valuedOn", "valued_on") &&
     !has("valueMinor", "value_minor")
   ) {
-    throw new TypeError(
+    throw badRequest(
       "value_minor is required when valued_on changes",
     );
   }
@@ -6312,18 +6382,18 @@ function manualAssetMutation(
     partial &&
     Object.keys(result).every((key) => key === "userId")
   ) {
-    throw new TypeError("At least one manual asset field is required");
+    throw badRequest("At least one manual asset field is required");
   }
   return result;
 }
 
 function boundedText(value, field, maximum) {
   if (typeof value !== "string") {
-    throw new TypeError(`${field} must be a string`);
+    throw badRequest(`${field} must be a string`);
   }
   const clean = value.trim();
   if (!clean || clean.length > maximum) {
-    throw new TypeError(
+    throw badRequest(
       `${field} must be between 1 and ${maximum} characters`,
     );
   }
@@ -6335,14 +6405,14 @@ function validatedIsoDate(value, field) {
     typeof value !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/.test(value)
   ) {
-    throw new TypeError(`${field} must be an ISO date`);
+    throw badRequest(`${field} must be an ISO date`);
   }
   const parsed = new Date(`${value}T00:00:00.000Z`);
   if (
     !Number.isFinite(parsed.getTime()) ||
     parsed.toISOString().slice(0, 10) !== value
   ) {
-    throw new TypeError(`${field} must be an ISO date`);
+    throw badRequest(`${field} must be an ISO date`);
   }
   return value;
 }
@@ -6430,7 +6500,7 @@ function requiredId(value, field) {
     typeof value !== "string" ||
     !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
   ) {
-    throw new TypeError(`${field} is required`);
+    throw badRequest(`${field} is required`);
   }
   return value;
 }
@@ -6442,39 +6512,19 @@ function isoDateTime(value) {
 }
 
 function insightRunConflict(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.expose = true;
-  return error;
+  return conflict(message);
 }
 
-function notFound(message) {
-  const error = new Error(message);
-  error.statusCode = 404;
-  return error;
-}
 
-function badRequest(message) {
-  const error = new TypeError(message);
-  error.statusCode = 400;
-  error.expose = true;
-  return error;
-}
 
-function forbidden(message) {
-  const error = new Error(message);
-  error.statusCode = 403;
-  error.expose = true;
-  return error;
-}
 
 function validateRuleSettings(ruleId, settings) {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
-    throw new TypeError("settings must be an object");
+    throw badRequest("settings must be an object");
   }
   const allowed = insightRuleDefinition(ruleId).settings;
   if (Object.keys(settings).some((key) => !allowed.includes(key))) {
-    throw new TypeError("Unsupported insight rule setting");
+    throw badRequest("Unsupported insight rule setting");
   }
   const result = {};
   for (const [key, value] of Object.entries(settings)) {
@@ -6489,7 +6539,7 @@ function validateRuleSettings(ruleId, settings) {
             category.length > 100,
         )
       ) {
-        throw new TypeError("categories must be a bounded string array");
+        throw badRequest("categories must be a bounded string array");
       }
       result.categories = [...new Set(value.map((category) => category.trim()))];
       continue;
@@ -6499,7 +6549,7 @@ function validateRuleSettings(ruleId, settings) {
       value < 0 ||
       (key.endsWith("_basis_points") && value > 10_000)
     ) {
-      throw new TypeError(`${key} is invalid`);
+      throw badRequest(`${key} is invalid`);
     }
     result[key] = value;
   }
@@ -6544,7 +6594,7 @@ function insightRuleDefinition(ruleId) {
     (candidate) =>
       candidate.publicId === ruleId || candidate.storageId === ruleId,
   );
-  if (!definition) throw new TypeError("Unknown insight rule");
+  if (!definition) throw badRequest("Unknown insight rule");
   return definition;
 }
 

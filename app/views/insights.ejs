@@ -67,7 +67,7 @@
   %>
   <main class="page-shell" data-bulk-insights data-insight-view="<%= currentInsightView %>">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Insight settings",
       actionHref: "/settings#insight-rules",
@@ -213,19 +213,18 @@
       <article class="insight-summary card">
         <div>
           <span class="summary-symbol summary-symbol--green"><i class="ph ph-arrow-circle-right" aria-hidden="true"></i></span>
-          <p class="card-kicker">What to fix next</p>
           <% if (actionableInsights.length) { %>
-            <h2>Make one useful change, then come back.</h2>
-            <p>Start with <strong><%= actionableInsights[0].actionTitle %></strong>. The rest can wait its turn.</p>
+            <h2><%= actionableInsights[0].actionTitle %></h2>
+            <p><%= actionableInsights.length %> <%= actionableInsights.length === 1 ? "finding" : "findings" %> to review.</p>
             <% if (actionableInsights[0].solveAction?.webUrl) { %>
               <a class="button button--dark" href="<%= actionableInsights[0].solveAction.webUrl %>">
-                Start here
+                Review
                 <i class="ph ph-arrow-right" aria-hidden="true"></i>
               </a>
             <% } %>
           <% } else { %>
-            <h2>Nothing currently needs action.</h2>
-            <p>New spending, subscription, transaction, and portfolio checks will appear after the next sync.</p>
+            <h2>Nothing needs action</h2>
+            <p>New checks run after the next sync.</p>
           <% } %>
         </div>
       </article>
@@ -285,9 +284,8 @@
       <article class="insight-summary insight-summary--archive card">
         <div>
           <span class="summary-symbol"><i class="ph ph-archive" aria-hidden="true"></i></span>
-          <p class="card-kicker">Insight history</p>
-          <h2>Past findings stay here, out of your way.</h2>
-          <p>Restore anything that still matters, or delete it permanently.</p>
+          <h2>Archived findings</h2>
+          <p>Restore a finding or delete it permanently.</p>
         </div>
       </article>
 

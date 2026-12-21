@@ -4,7 +4,6 @@ import test from "node:test";
 import request from "supertest";
 
 import { createApp } from "../app/app.js";
-import { loadConfig } from "../app/config.js";
 import {
   FINANCE_CARD_SCHEMA,
   FINANCE_TOOL_KIND_MAP,
@@ -13,22 +12,19 @@ import {
   PLANNING_WRITE_TOOL_NAMES,
   assertCanonicalJsonCopy,
 } from "../app/mcp/index.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { demoConfig, demoServices } from "./support/demo.js";
 
-const config = loadConfig(
-  {
-    NODE_ENV: "test",
-    AUTH_MODE: "mock",
-    DEMO_MODE: "true",
-    PUBLIC_BASE_URL: "http://money.test",
-    MCP_BEARER_TOKEN: "test-mcp-token",
-    MCP_PLAN_WRITE_TOKEN: "test-mcp-plan-token",
-    MCP_ALLOWED_HOSTS: "money.test",
-    MCP_CARD_BASE_URL: "https://money.example.com",
-  },
-  [],
-);
+const config = demoConfig({
+  PUBLIC_BASE_URL: "http://money.test",
+  MCP_BEARER_TOKEN: "test-mcp-token",
+  MCP_PLAN_WRITE_TOKEN: "test-mcp-plan-token",
+  MCP_ALLOWED_HOSTS: "money.test",
+  MCP_CARD_BASE_URL: "https://money.example.com",
+});
+// Every test here only reads, so they share one seeded demo runtime.
+const { financeService, planningService } = await demoServices(test, {
+  config,
+});
 
 function mcpRequest(app, body, token = "test-mcp-token") {
   return request(app)
@@ -51,8 +47,8 @@ function toolCall(name, args = {}, id = 1) {
 test("stateless HTTP MCP calls return prose, canonical JSON, and structuredContent", async () => {
   const app = createApp({
     config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
+    financeService,
+    planningService,
   });
 
   const insights = await mcpRequest(
@@ -84,8 +80,8 @@ test("stateless HTTP MCP calls return prose, canonical JSON, and structuredConte
 test("every finance card kind survives the direct Streamable HTTP transport", async () => {
   const app = createApp({
     config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
+    financeService,
+    planningService,
   });
   const inputs = {
     get_finance_overview: {},
@@ -126,7 +122,7 @@ test("every finance card kind survives the direct Streamable HTTP transport", as
 test("HTTP MCP rejects bad credentials and disallows stateful methods", async () => {
   const app = createApp({
     config,
-    financeService: createDemoFinanceService(),
+    financeService,
   });
 
   await mcpRequest(
@@ -153,8 +149,8 @@ test("HTTP MCP rejects bad credentials and disallows stateful methods", async ()
 test("HTTP discovery exposes 16 reads and 11 writes with v2-only schemas", async () => {
   const app = createApp({
     config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
+    financeService,
+    planningService,
   });
   const listRequest = {
     jsonrpc: "2.0",
@@ -188,11 +184,15 @@ test("HTTP discovery exposes 16 reads and 11 writes with v2-only schemas", async
     /"(?:[^"]*_minor|[^"]*_basis_points)"/,
   );
 
+  const listed = await planningService.listFinanceGoals();
+  const downPayment = listed.data.goals.find(
+    (row) => row.name === "House down payment",
+  );
   const goal = await mcpRequest(
     app,
     toolCall(
       "get_finance_goal",
-      { goal_id: "goal_down_payment" },
+      { goal_id: downPayment.id },
       302,
     ),
     "test-mcp-plan-token",
@@ -200,7 +200,7 @@ test("HTTP discovery exposes 16 reads and 11 writes with v2-only schemas", async
   assert.equal(goal.body.result.structuredContent.version, 2);
   assert.equal(
     goal.body.result.structuredContent.data.goal.id,
-    "goal_down_payment",
+    downPayment.id,
   );
   assert.doesNotMatch(
     JSON.stringify(goal.body.result.structuredContent),

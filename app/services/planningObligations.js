@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 import { money } from "./analytics.js";
 
 const ACTIVE_OBLIGATION_STATUSES = new Set(["active", "resumed"]);
@@ -10,7 +11,7 @@ export function buildPlanningObligations(
   } = {},
 ) {
   const asOfOn = dateOnly(asOf);
-  if (!asOfOn) throw new TypeError("asOf must be an ISO date.");
+  if (!asOfOn) throw badRequest("asOf must be an ISO date.");
   return recurringStreams
     .filter(
       (stream) =>

@@ -9,24 +9,6 @@ export function timingSafeStringEqual(left, right) {
   );
 }
 
-export function bearerAuth(expectedToken, realm = "money-mcp") {
-  return (request, response, next) => {
-    const match = /^Bearer\s+(.+)$/i.exec(request.get("authorization") || "");
-    if (
-      !expectedToken ||
-      !match ||
-      !timingSafeStringEqual(match[1], expectedToken)
-    ) {
-      response
-        .status(401)
-        .set("WWW-Authenticate", `Bearer realm="${realm}"`)
-        .json({ error: "unauthorized", message: "A valid bearer token is required." });
-      return;
-    }
-    next();
-  };
-}
-
 export function scopedBearerAuth(
   {
     readToken,

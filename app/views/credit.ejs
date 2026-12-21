@@ -46,7 +46,7 @@
       (point) => point.timestamp,
     );
     const creditChartLabels = creditChartTimestamps.map((timestamp) =>
-      new Intl.DateTimeFormat("en-US", {
+      dateTimeFormat("en-US", {
         month: "short",
         ...(selectedCreditPeriod === "1w" ||
         selectedCreditPeriod === "1m"
@@ -113,7 +113,7 @@
     const trackedHistory = trackedScores.history || [];
     const trackedWarnings = trackedScores.warnings || [];
     const scoreChartLabels = trackedHistory.map((point) =>
-      new Intl.DateTimeFormat("en-US", {
+      dateTimeFormat("en-US", {
         month: "short",
         ...(selectedCreditPeriod === "1w" ||
         selectedCreditPeriod === "1m"
@@ -198,7 +198,7 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Manage cards",
       actionHref: "/accounts",
@@ -317,7 +317,6 @@
         <div class="credit-score-dialog__panel">
           <header class="credit-score-dialog__header">
             <div>
-              <p class="card-kicker">Manual credit tracking</p>
               <h2 id="credit-score-dialog-title">Manage my scores</h2>
             </div>
             <button class="icon-button" type="button" data-credit-score-dialog-close aria-label="Close score manager">
@@ -388,7 +387,7 @@
                     <span>
                       <strong><%= scoreLabel(source.score) %></strong>
                       <small class="<%= source.stale ? 'money-negative' : '' %>">
-                        <%= source.observed_on ? `${source.stale ? "Stale · " : ""}${source.observed_on}` : "No score entered" %>
+                        <%= source.observed_on ? `${source.stale ? "Stale · " : ""}${formatDate(source.observed_on)}` : "No score entered" %>
                       </small>
                     </span>
                   </div>
@@ -413,7 +412,7 @@
                         <ul>
                           <% source.observations.forEach((observation) => { %>
                             <li>
-                              <span><%= observation.observed_on %></span>
+                              <span><%= formatDate(observation.observed_on) %></span>
                               <strong><%= observation.score %></strong>
                               <button
                                 class="quiet-link"

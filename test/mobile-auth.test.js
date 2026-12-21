@@ -9,8 +9,7 @@ import { createAuth, createSessionMiddleware, identityForStoredIdentity } from "
 import { loadConfig } from "../app/config.js";
 import { createMobileAuth, MemoryMobileAuthStore, PgMobileAuthStore, mobileTokenHash } from "../app/mobileAuth.js";
 import { ensureCsrfToken, requireCsrf } from "../app/security.js";
-import { createDemoAppearancePreferenceService } from "../app/services/appearancePreferenceService.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
+import { demoServices } from "./support/demo.js";
 
 const verifier = "a".repeat(43);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -161,9 +160,10 @@ test("PostgreSQL handoff consumption uses one conditional delete and serializes 
   assert.match(calls[2].sql, /code_challenge = \$2 AND expires_at > \$3/);
 });
 
-test("app serves configured Apple association without sessions and native API mutations use bearer", async () => {
+test("app serves configured Apple association without sessions and native API mutations use bearer", async (t) => {
   const config = loadConfig({ NODE_ENV: "test", AUTH_MODE: "mock", DEMO_MODE: "true", PUBLIC_BASE_URL: "http://money.test", APPLE_TEAM_ID: "ABCDE12345" }, []);
-  const app = createApp({ config, financeService: createDemoFinanceService(), appearancePreferenceService: createDemoAppearancePreferenceService() });
+  const { financeService, appearancePreferenceService } = await demoServices(t, { config });
+  const app = createApp({ config, financeService, appearancePreferenceService });
   const association = await request(app).get("/.well-known/apple-app-site-association").expect(200);
   assert.equal(association.headers["set-cookie"], undefined);
   assert.deepEqual(association.body.webcredentials.apps, ["ABCDE12345.com.yaboiii.money"]);

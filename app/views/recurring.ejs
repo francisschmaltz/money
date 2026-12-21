@@ -24,7 +24,7 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Subscription insights",
       actionHref: "/insights#subscriptions",
@@ -137,7 +137,7 @@
         <div>
           <p class="card-kicker"><%= frequentItems.length %> patterns</p>
           <h2 id="frequent-spending-heading">Frequent spending</h2>
-          <p>Repeated discretionary merchants—not subscriptions or bills.</p>
+          <p>Merchants you buy from often.</p>
         </div>
       </div>
       <div class="recurring-list">

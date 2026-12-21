@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
-
-function readModelCacheUnavailable() {
-  const error = new Error("Read-model Redis warm is unavailable");
-  error.name = "ReadModelCacheUnavailableError";
-  return error;
-}
+import { log } from "../log.js";
 
 export class FinanceWorker {
   #queue;
@@ -24,14 +19,16 @@ export class FinanceWorker {
     recurringService,
     insightService,
     planningService = null,
-    readModelService = null,
-    readModelPublisher = null,
+    readCache = null,
     workerId = `money-${randomUUID()}`,
     pollIntervalMs = 1_000,
   }) {
     this.#queue = queue;
     this.#workerId = workerId;
     this.#pollIntervalMs = pollIntervalMs;
+    // Each stage advances the read-cache revision once its writes land.
+    const settle = (reason, operation) =>
+      readCache ? readCache.afterWrite(reason, operation) : operation();
     this.#handlers = new Map([
       [
         "plaid.sync_item",
@@ -40,22 +37,11 @@ export class FinanceWorker {
       [
         "finance.detect_recurring",
         async (payload) => {
-          const detect = () =>
+          await settle("recurring.settled", () =>
             recurringService.detectAndStore({
               workspaceId: payload.workspaceId,
-            });
-          const publishesEachStage =
-            typeof readModelPublisher?.mutate === "function";
-          if (publishesEachStage) {
-            await readModelPublisher.mutate(
-              "recurring.settled",
-              detect,
-              { assumeChanged: true },
-            );
-          } else {
-            await detect();
-            await readModelPublisher?.publish?.("recurring.settled");
-          }
+            }),
+          );
           await this.#queue.enqueue(
             "finance.generate_insights",
             { workspaceId: payload.workspaceId },
@@ -80,19 +66,11 @@ export class FinanceWorker {
             );
             return;
           }
-          const generate = () =>
+          return settle("insights.settled", () =>
             insightService.generateAll({
               workspaceId: payload.workspaceId,
-            });
-          if (typeof readModelPublisher?.mutate === "function") {
-            return readModelPublisher.mutate(
-              "insights.settled",
-              generate,
-            );
-          }
-          const result = await generate();
-          await readModelPublisher?.publish?.("insights.settled");
-          return result;
+            }),
+          );
         },
       ],
       [
@@ -106,96 +84,43 @@ export class FinanceWorker {
           const items = await repository.listPlaidItems(
             payload.workspaceId,
           );
+          // One failing connection must not hold back everyone's
+          // snapshots, recurring detection, and insights.
           for (const item of items.filter(
             (candidate) => candidate.status === "active",
           )) {
-            await plaidSyncService.syncItem(item.id, {
-              enqueueDerived: false,
-            });
+            await plaidSyncService
+              .syncItem(item.id, { enqueueDerived: false })
+              .catch((error) =>
+                log("warn", "Nightly Plaid sync failed", {
+                  itemId: item.id,
+                  error: error?.message,
+                }),
+              );
           }
-          const takeSnapshots = async () => {
-            await repository.takeDailySnapshots(
+          await settle("nightly.snapshots", () =>
+            repository.takeDailySnapshots(
               payload.workspaceId,
               new Date().toISOString().slice(0, 10),
-            );
-            return { updated: true };
-          };
-          const publishesEachStage =
-            typeof readModelPublisher?.mutate === "function";
-          if (publishesEachStage) {
-            await readModelPublisher.mutate(
-              "nightly.snapshots",
-              takeSnapshots,
-              { assumeChanged: true },
-            );
-            await readModelPublisher.mutate(
-              "nightly.recurring",
-              () => recurringService.detectAndStore({
-                workspaceId: payload.workspaceId,
-              }),
-              { assumeChanged: true },
-            );
-            await readModelPublisher.mutate(
-              "nightly.insights",
-              () => insightService.generateAll({
-                workspaceId: payload.workspaceId,
-              }),
-            );
-          } else {
-            await takeSnapshots();
-            await recurringService.detectAndStore({
+            ),
+          );
+          await settle("nightly.recurring", () =>
+            recurringService.detectAndStore({
               workspaceId: payload.workspaceId,
-            });
-            await insightService.generateAll({
+            }),
+          );
+          await settle("nightly.insights", () =>
+            insightService.generateAll({
               workspaceId: payload.workspaceId,
-            });
-          }
+            }),
+          );
           await planningService?.processDueGoalSchedules?.();
-          if (publishesEachStage) {
-            await readModelPublisher?.queueWarm?.("nightly.settled");
-          } else {
-            await readModelPublisher?.publish?.("nightly.settled");
-          }
         },
       ],
       [
         "finance.warm_read_models",
-        async (payload) => {
-          if (!readModelService) return;
-          const cacheStatus = readModelService.status?.();
-          if (cacheStatus === "disabled") return;
-          if (cacheStatus === "degraded") {
-            const recovered =
-              await readModelService.recoverCache?.();
-            if (!recovered) throw readModelCacheUnavailable();
-          }
-          if (
-            typeof this.#queue.hasPendingReadModelDependencies ===
-              "function" &&
-            (await this.#queue.hasPendingReadModelDependencies(
-              payload.workspaceId,
-            ))
-          ) {
-            await readModelPublisher?.queueWarm?.(
-              payload.reason ?? "dependency-wait",
-              payload.revision ?? null,
-              {
-                runAt: new Date(Date.now() + 15_000),
-                strict: true,
-              },
-            );
-            return;
-          }
-          const result = await readModelService.warmCanonicalModels({
-            reason: payload.reason ?? "scheduled",
-          });
-          if (result.changedDuringWarm) {
-            await readModelPublisher?.queueWarm?.(
-              "revision-changed",
-              result.revision,
-              { strict: true },
-            );
-          }
+        async () => {
+          await readCache?.warm();
         },
       ],
     ]);
@@ -219,6 +144,11 @@ export class FinanceWorker {
       await this.#handlers.get(job.type)(job.payload);
       await this.#queue.complete(job.id);
     } catch (error) {
+      log("warn", "Job failed", {
+        job_type: job.type,
+        attempts: job.attempts,
+        error: error?.message,
+      });
       await this.#queue.fail(job.id, error);
     } finally {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -234,7 +164,9 @@ export class FinanceWorker {
       if (this.#recoveryOperation) return;
       this.#recoveryOperation = this.#queue
         .recoverStale()
-        .catch(() => {})
+        .catch((error) =>
+          log("warn", "Stale job recovery failed", { error: error?.message }),
+        )
         .finally(() => {
           this.#recoveryOperation = null;
         });
@@ -248,7 +180,8 @@ export class FinanceWorker {
         if (this.#running) {
           this.#timer = setTimeout(tick, worked ? 0 : this.#pollIntervalMs);
         }
-      } catch {
+      } catch (error) {
+        log("error", "Worker poll failed", { error: error?.message });
         if (this.#running) {
           this.#timer = setTimeout(tick, this.#pollIntervalMs);
         }

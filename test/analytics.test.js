@@ -899,7 +899,6 @@ test("in-process worker reuses the application runtime and leaves its pool open"
 
   const workerRuntime = await startFinanceWorker(
     {
-      demoMode: false,
       lmStudio: { baseUrl: "", model: "", apiKey: "" },
       mcp: { cardBaseUrl: "https://money.example" },
       worker: {
@@ -973,6 +972,65 @@ test("nightly refresh syncs active Items before recurring detection and insights
   assert.equal(await worker.runOnce(), true);
   assert.deepEqual(events, [
     "sync:active-item:false",
+    "snapshots",
+    "recurring",
+    "insights",
+    "complete",
+  ]);
+});
+
+test("one failing Item does not hold back the rest of the nightly refresh", async () => {
+  const events = [];
+  const worker = new FinanceWorker({
+    queue: {
+      async claim() {
+        return {
+          id: "nightly-job",
+          type: "finance.nightly_refresh",
+          payload: { workspaceId: "shared" },
+        };
+      },
+      async complete() {
+        events.push("complete");
+      },
+      async fail() {
+        assert.fail("nightly refresh should not fail");
+      },
+    },
+    repository: {
+      async listPlaidItems() {
+        return [
+          { id: "broken-item", status: "active" },
+          { id: "healthy-item", status: "active" },
+        ];
+      },
+      async takeDailySnapshots() {
+        events.push("snapshots");
+      },
+    },
+    plaidSyncService: {
+      async syncItem(itemId) {
+        if (itemId === "broken-item") {
+          throw new Error("Plaid Item credential not found");
+        }
+        events.push(`sync:${itemId}`);
+      },
+    },
+    recurringService: {
+      async detectAndStore() {
+        events.push("recurring");
+      },
+    },
+    insightService: {
+      async generateAll() {
+        events.push("insights");
+      },
+    },
+  });
+
+  assert.equal(await worker.runOnce(), true);
+  assert.deepEqual(events, [
+    "sync:healthy-item",
     "snapshots",
     "recurring",
     "insights",

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import pg from "pg";
 
 import { PgFinanceRepository } from "../app/db/financeRepository.js";
 import { PgPlanningRepository } from "../app/db/planningRepository.js";
 import { PlanningService } from "../app/services/planningService.js";
+import { testDatabase } from "./support/database.js";
 
 function accountRepository(brokerageMinor) {
   return {
@@ -399,14 +399,9 @@ test(
   "PostgreSQL planning concurrency smoke test",
   { timeout: 15_000 },
   async (context) => {
-    if (!process.env.DATABASE_URL) {
-      context.skip("DATABASE_URL is not configured");
-      return;
-    }
-    const pool = new pg.Pool({
-      connectionString: process.env.DATABASE_URL,
-      max: 6,
-    });
+    const database = await testDatabase(context, { max: 6, concurrent: true });
+    if (!database) return;
+    const { pool } = database;
     const suffix = randomUUID();
     const workspaceId = `planning-${suffix}`;
     const connectionId = `connection-${suffix}`;
@@ -814,7 +809,6 @@ test(
       await pool
         .query(`DELETE FROM workspaces WHERE id = $1`, [workspaceId])
         .catch(() => {});
-      await pool.end();
     }
   },
 );

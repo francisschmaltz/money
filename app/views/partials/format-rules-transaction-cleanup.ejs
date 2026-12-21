@@ -16,19 +16,21 @@
 
       <form class="cleanup-search" action="/format-rules#transaction-cleanup" method="get" data-cleanup-search>
         <label for="cleanup-query">Merchant or transaction name</label>
-        <div>
-          <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
-          <input
-            id="cleanup-query"
-            name="cleanup_q"
-            type="search"
-            minlength="2"
-            maxlength="120"
-            value="<%= cleanup.query || '' %>"
-            placeholder="Try Whole Foods, Apple Services…"
-            autocomplete="off"
-            data-cleanup-query
-          >
+        <div class="cleanup-search__row">
+          <span class="cleanup-search__field">
+            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+            <input
+              id="cleanup-query"
+              name="cleanup_q"
+              type="search"
+              minlength="2"
+              maxlength="120"
+              value="<%= cleanup.query || '' %>"
+              placeholder="Try Whole Foods, Apple Services…"
+              autocomplete="off"
+              data-cleanup-query
+            >
+          </span>
           <button class="button button--secondary" type="submit">Find matches</button>
         </div>
         <span class="save-status" role="status" data-cleanup-search-status></span>

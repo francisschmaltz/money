@@ -6,10 +6,14 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
+import { createAssetRegistry } from "./assets.js";
+import { compressResponses } from "./compression.js";
 import { createAuth, createSessionMiddleware, identityForStoredIdentity, requireAdmin, requireUser } from "./auth.js";
 import { createMobileAuth } from "./mobileAuth.js";
 import { readiness } from "./config.js";
 import { checkDatabase } from "./db/pool.js";
+import { readScopeMiddleware } from "./db/readScope.js";
+import { errorStatus, publicErrorMessage } from "./httpError.js";
 import { log } from "./log.js";
 import { createMapKitTokenProvider } from "./mapKitToken.js";
 import { createFinanceMcpServer } from "./mcp/index.js";
@@ -25,7 +29,6 @@ import {
   scopedBearerAuth,
 } from "./security.js";
 
-const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const applicationRoot = fileURLToPath(new URL("./", import.meta.url));
 
 function requestId() {
@@ -44,13 +47,6 @@ function mcpMethodNotAllowed(_request, response) {
       },
       id: null,
     });
-}
-
-export function stableAssetCacheOptions(config) {
-  return {
-    immutable: false,
-    maxAge: config.production ? "1h" : 0,
-  };
 }
 
 export function contentSecurityPolicyDirectives(config) {
@@ -97,6 +93,15 @@ function viewer(user) {
   };
 }
 
+// The first frame inside app/ says where a failure happened without
+// repeating a message that might carry request data.
+function appFrame(stack) {
+  const frame = String(stack ?? "")
+    .split("\n")
+    .find((line) => line.includes("/app/") && !line.includes("node_modules"));
+  return frame?.match(/(app\/[^():]+:\d+:\d+)/)?.[1];
+}
+
 function safeErrorMetadata(error, request) {
   return {
     requestId: request.id,
@@ -106,6 +111,7 @@ function safeErrorMetadata(error, request) {
       name: error?.name || "Error",
       code: error?.code,
       status: error?.status,
+      at: appFrame(error?.stack),
       message:
         error?.expose === true
           ? error.message
@@ -125,7 +131,8 @@ export function createApp({
   appleCardImportService,
   oidcConfiguration = null,
   mapkitTokenProvider = null,
-  readModelService = null,
+  readCache = null,
+  assets = createAssetRegistry({ reloadOnChange: !config?.production }),
 } = {}) {
   if (!config) throw new TypeError("config is required.");
 
@@ -143,12 +150,15 @@ export function createApp({
   if (config.trustProxy) app.set("trust proxy", 1);
   app.set("views", path.join(applicationRoot, "views"));
   app.set("view engine", "ejs");
+  app.locals.asset = assets.url;
 
   app.use((request, response, next) => {
     request.id = request.get("x-request-id")?.slice(0, 128) || requestId();
     response.set("X-Request-ID", request.id);
     next();
   });
+  app.use(compressResponses());
+  app.use(readScopeMiddleware);
 
   app.use(
     helmet({
@@ -188,34 +198,7 @@ export function createApp({
   );
   app.use(express.urlencoded({ extended: false, limit: "32kb" }));
 
-  app.use(
-    "/css",
-    express.static(
-      path.join(applicationRoot, "public/css"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/js",
-    express.static(
-      path.join(applicationRoot, "public/js"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/vendor/phosphor",
-    express.static(
-      path.join(projectRoot, "node_modules/@phosphor-icons/web/src"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/vendor/chart",
-    express.static(
-      path.join(projectRoot, "node_modules/chart.js/dist"),
-      stableAssetCacheOptions(config),
-    ),
-  );
+  app.use(assets.middleware);
 
   app.get("/health/live", (_request, response) => {
     response.json({ status: "ok" });
@@ -223,8 +206,8 @@ export function createApp({
 
   app.get("/health/ready", async (_request, response) => {
     const state = readiness(config);
-    let databaseReady = config.demoMode;
-    if (!config.demoMode && pool) {
+    let databaseReady = false;
+    if (pool) {
       try {
         databaseReady = await checkDatabase(pool);
       } catch {
@@ -235,7 +218,7 @@ export function createApp({
     response.status(ready ? 200 : 503).json({
       status: ready ? "ready" : "not_ready",
       database: databaseReady ? "ready" : "unavailable",
-      cache: readModelService?.status?.() ?? "disabled",
+      cache: readCache?.status?.() ?? "disabled",
       ...(state.failures.length ? { missing: state.failures } : {}),
     });
   });
@@ -368,6 +351,7 @@ export function createApp({
       plaidRedirectUri: config.plaid.redirectUri,
       plaidIosRedirectUri: new URL("/plaid/ios/callback", config.publicBaseUrl).href,
       appleCardImportService,
+      readCache,
     }),
   );
   app.use(
@@ -381,9 +365,6 @@ export function createApp({
       requireAdmin,
       financeService,
       planningService,
-      readModelService,
-      demoMode: config.demoMode,
-      demoScenario: config.demoScenario,
       mapkitTokenProvider: effectiveMapkitTokenProvider,
     }),
   );
@@ -425,18 +406,13 @@ export function createApp({
       return;
     }
 
-    log("error", "HTTP request failed", safeErrorMetadata(error, request));
-    const candidateStatus = error?.status ?? error?.statusCode;
-    const status =
-      Number.isInteger(candidateStatus) &&
-      candidateStatus >= 400 &&
-      candidateStatus < 600
-        ? candidateStatus
-        : 500;
-    const publicMessage =
-      error?.expose === true
-        ? error.message
-        : "The request could not be completed.";
+    const status = errorStatus(error);
+    log(
+      status >= 500 ? "error" : "warn",
+      "HTTP request failed",
+      safeErrorMetadata(error, request),
+    );
+    const publicMessage = publicErrorMessage(error, status);
 
     if (request.accepts("html")) {
       response.status(status).render("states/error", {

@@ -1,7 +1,7 @@
 <div class="page-heading">
   <div>
-    <p class="eyebrow"><%= eyebrow || "Your finances" %></p>
     <h1><%= pageTitle %></h1>
+    <% if (typeof meta !== "undefined" && meta) { %><p class="page-heading__meta"><%= meta %></p><% } %>
   </div>
   <% if (typeof actionLabel !== "undefined" && actionLabel) { %>
     <a class="button button--secondary" href="<%= actionHref || '#' %>">

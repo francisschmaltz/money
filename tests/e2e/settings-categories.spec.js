@@ -317,7 +317,6 @@ test("a category can be renamed and reclassified with its exact version", async 
 
 test("a category can be deleted into Other", async ({ page }) => {
   const capturedWrite = await captureCategoryWrite(page);
-  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/format-rules/categories");
 
   const section = page.locator("#spending-categories");
@@ -326,11 +325,21 @@ test("a category can be deleted into Other", async ({ page }) => {
     .click();
   const row = section.locator("[data-category-row]").first();
   const categoryId = await row.getAttribute("data-category-id");
+  await row.getByRole("button", { name: "Delete" }).click();
+  const confirmation = page.getByRole("dialog", {
+    name: "Delete this category?",
+  });
+  await expect(confirmation).toContainText(
+    "Its transactions and budgets will move to Other.",
+  );
+  await expect(
+    confirmation.getByRole("button", { name: "Cancel" }),
+  ).toBeFocused();
   await Promise.all([
     page.waitForRequest(
       (request) => request.method() === "DELETE",
     ),
-    row.getByRole("button", { name: "Delete" }).click(),
+    confirmation.getByRole("button", { name: "Delete" }).click(),
   ]);
 
   expect(capturedWrite()).toEqual({
@@ -344,11 +353,6 @@ test("merge preview counts affected records and submits a new destination", asyn
   page,
 }) => {
   const capturedWrite = await captureCategoryWrite(page);
-  let confirmation;
-  page.on("dialog", async (dialog) => {
-    confirmation = dialog.message();
-    await dialog.accept();
-  });
   await page.goto("/format-rules/categories");
 
   const section = page.locator("#spending-categories");
@@ -379,6 +383,11 @@ test("merge preview counts affected records and submits a new destination", asyn
     .selectOption("__new__");
   await form.getByLabel("New name").fill("Car");
   await form.getByLabel("Classification").selectOption("flexible");
+  await form.getByRole("button", { name: "Merge selected" }).click();
+  const confirmation = page.getByRole("dialog", {
+    name: "Merge these categories?",
+  });
+  await expect(confirmation).toContainText("into new category “Car”");
   await Promise.all([
     page.waitForRequest(
       (request) =>
@@ -386,7 +395,7 @@ test("merge preview counts affected records and submits a new destination", asyn
         new URL(request.url()).pathname ===
           "/api/v1/categories/merge",
     ),
-    form.getByRole("button", { name: "Merge selected" }).click(),
+    confirmation.getByRole("button", { name: "Merge" }).click(),
   ]);
 
   expect(capturedWrite()).toMatchObject({
@@ -405,7 +414,6 @@ test("merge preview counts affected records and submits a new destination", asyn
       },
     },
   });
-  expect(confirmation).toContain("into new category “Car”");
 });
 
 test("merge mode gates invalid choices and cancel restores focus", async ({
@@ -464,7 +472,6 @@ test("merge validation errors preserve the selection and return focus", async ({
       body: JSON.stringify({ message: "Category changed; review it again." }),
     });
   });
-  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/format-rules/categories");
 
   const section = page.locator("#spending-categories");
@@ -482,6 +489,10 @@ test("merge validation errors preserve the selection and return focus", async ({
   await form.getByLabel("Destination").selectOption(destinationId);
   const submit = form.getByRole("button", { name: "Merge selected" });
   await submit.click();
+  await page
+    .getByRole("dialog", { name: "Merge these categories?" })
+    .getByRole("button", { name: "Merge" })
+    .click();
 
   await expect(form.getByRole("status")).toHaveText(
     "Category changed; review it again.",
@@ -516,7 +527,6 @@ test("Other is last, protected, and has no category icon", async ({
 test("a valid demo category merge persists after the real endpoint reload", async ({
   page,
 }) => {
-  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/format-rules/categories");
 
   const section = page.locator("#spending-categories");
@@ -547,6 +557,10 @@ test("a valid demo category merge persists after the real endpoint reload", asyn
         "/api/v1/categories/merge",
   );
   await form.getByRole("button", { name: "Merge selected" }).click();
+  await page
+    .getByRole("dialog", { name: "Merge these categories?" })
+    .getByRole("button", { name: "Merge" })
+    .click();
   const response = await responsePromise;
   expect(response.ok()).toBe(true);
 

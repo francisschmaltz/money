@@ -1,9 +1,12 @@
+import { badRequest } from "../httpError.js";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withTransaction } from "./pool.js";
 import { stableId } from "../services/ids.js";
 
 const DEFAULT_WORKSPACE_ID = "shared";
+// Upper bound for whole-period reads; far above any household's history.
+const PERIOD_TRANSACTION_LIMIT = 250_000;
 const APPEARANCE_PREFERENCES = new Set(["system", "light", "dark"]);
 const BALANCE_GROUPS = new Set([
   "cash",
@@ -128,7 +131,13 @@ function transactionCursorKey(row, sort) {
         0,
     );
   }
-  return String(row.posted_on);
+  return transactionOccurredOn(row);
+}
+
+// The date a transaction is shown, sorted, and paged by: authorized when the
+// provider reports it, posted otherwise.
+function transactionOccurredOn(row) {
+  return String(row.occurred_on ?? row.authorized_on ?? row.posted_on);
 }
 
 function encodeCursor(row, sort = "date") {
@@ -137,7 +146,7 @@ function encodeCursor(row, sort = "date") {
     JSON.stringify({
       sort: normalizedSort,
       key: transactionCursorKey(row, normalizedSort),
-      posted_on: String(row.posted_on),
+      occurred_on: transactionOccurredOn(row),
       id: row.id,
     }),
   ).toString("base64url");
@@ -148,31 +157,28 @@ function decodeCursor(cursor, sort = "date") {
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     const expectedSort = transactionSort(sort);
+    // Cursors issued before occurred_on carried the tie-break date as posted_on.
+    const occurredOn = value.occurred_on ?? value.posted_on;
     if (
       value.sort == null &&
       expectedSort === "date" &&
-      typeof value.posted_on === "string" &&
+      typeof occurredOn === "string" &&
       typeof value.id === "string"
     ) {
-      return {
-        sort: "date",
-        key: value.posted_on,
-        posted_on: value.posted_on,
-        id: value.id,
-      };
+      return { sort: "date", key: occurredOn, occurred_on: occurredOn, id: value.id };
     }
     if (
       value.sort !== expectedSort ||
       !TRANSACTION_SORTS.has(value.sort) ||
       typeof value.key !== "string" ||
-      typeof value.posted_on !== "string" ||
+      typeof occurredOn !== "string" ||
       typeof value.id !== "string"
     ) {
       throw new Error("invalid shape");
     }
-    return value;
+    return { ...value, occurred_on: occurredOn };
   } catch {
-    throw new TypeError("Invalid transaction cursor");
+    throw badRequest("Invalid transaction cursor");
   }
 }
 
@@ -197,7 +203,7 @@ function normalizeTagName(value) {
     !normalizedName ||
     normalizedName.length > 64
   ) {
-    throw new TypeError("tags must contain names between 1 and 64 characters");
+    throw badRequest("tags must contain names between 1 and 64 characters");
   }
   return { name, normalized_name: normalizedName };
 }
@@ -206,7 +212,7 @@ function normalizeEnum(value, allowed, fieldName, { nullable = false } = {}) {
   if (nullable && value == null) return null;
   const normalized = String(value ?? "").trim().toLowerCase();
   if (!allowed.has(normalized)) {
-    throw new TypeError(`${fieldName} is invalid`);
+    throw badRequest(`${fieldName} is invalid`);
   }
   return normalized;
 }
@@ -214,7 +220,7 @@ function normalizeEnum(value, allowed, fieldName, { nullable = false } = {}) {
 function normalizeCurrencyCode(value = "USD") {
   const normalized = String(value ?? "").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(normalized)) {
-    throw new TypeError("currencyCode must be a three-letter ISO code");
+    throw badRequest("currencyCode must be a three-letter ISO code");
   }
   return normalized;
 }
@@ -230,7 +236,7 @@ function normalizeDateOnly(value, fieldName) {
     Number.isNaN(parsed.getTime()) ||
     parsed.toISOString().slice(0, 10) !== normalized
   ) {
-    throw new TypeError(`${fieldName} must be an ISO date`);
+    throw badRequest(`${fieldName} must be an ISO date`);
   }
   return normalized;
 }
@@ -238,7 +244,7 @@ function normalizeDateOnly(value, fieldName) {
 function normalizeManualAssetName(value) {
   const normalized = String(value ?? "").trim();
   if (!normalized || normalized.length > 120) {
-    throw new TypeError("name must be between 1 and 120 characters");
+    throw badRequest("name must be between 1 and 120 characters");
   }
   return normalized;
 }
@@ -247,7 +253,7 @@ function normalizeManualAssetDescription(value) {
   if (value == null) return null;
   const normalized = String(value).trim() || null;
   if (normalized != null && normalized.length > 500) {
-    throw new TypeError("description must be at most 500 characters");
+    throw badRequest("description must be at most 500 characters");
   }
   return normalized;
 }
@@ -266,7 +272,7 @@ function normalizeCreditScoreText(
     .replace(/\s+/g, " ")
     .trim();
   if (!normalized || normalized.length > maximum) {
-    throw new TypeError(
+    throw badRequest(
       `${fieldName} must be between 1 and ${maximum} characters`,
     );
   }
@@ -280,7 +286,7 @@ function normalizeCreditScore(value) {
     normalized < 300 ||
     normalized > 850
   ) {
-    throw new TypeError("score must be an integer between 300 and 850");
+    throw badRequest("score must be an integer between 300 and 850");
   }
   return normalized;
 }
@@ -288,7 +294,7 @@ function normalizeCreditScore(value) {
 function normalizeNonnegativeMinor(value) {
   const normalized = Number(value);
   if (!Number.isSafeInteger(normalized) || normalized < 0) {
-    throw new TypeError("valueMinor must be a non-negative safe integer");
+    throw badRequest("valueMinor must be a non-negative safe integer");
   }
   return normalized;
 }
@@ -2691,7 +2697,7 @@ export class PgFinanceRepository {
     },
   ) {
     const normalizedEmail = String(email ?? "").trim().toLowerCase();
-    if (!normalizedEmail) throw new TypeError("email is required");
+    if (!normalizedEmail) throw badRequest("email is required");
     return this.#withTransaction(async (client) => {
       const result = await client.query(
         `
@@ -2729,7 +2735,7 @@ export class PgFinanceRepository {
 
   async getUserAppearancePreference(userId) {
     if (typeof userId !== "string" || !userId.trim()) {
-      throw new TypeError("userId is required");
+      throw badRequest("userId is required");
     }
     const result = await this.#client().query(
       `
@@ -2753,10 +2759,10 @@ export class PgFinanceRepository {
 
   async updateUserAppearancePreference(userId, appearance) {
     if (typeof userId !== "string" || !userId.trim()) {
-      throw new TypeError("userId is required");
+      throw badRequest("userId is required");
     }
     if (!APPEARANCE_PREFERENCES.has(appearance)) {
-      throw new TypeError(
+      throw badRequest(
         "appearance must be exactly system, light, or dark",
       );
     }
@@ -4218,7 +4224,7 @@ export class PgFinanceRepository {
     input = {},
   ) {
     const assetId = input.assetId ?? input.id;
-    if (!assetId) throw new TypeError("assetId is required");
+    if (!assetId) throw badRequest("assetId is required");
     const hasName = Object.hasOwn(input, "name");
     const hasAssetType =
       Object.hasOwn(input, "assetType") ||
@@ -4249,13 +4255,13 @@ export class PgFinanceRepository {
       ? normalizeCurrencyCode(input.currencyCode ?? input.currency_code)
       : null;
     if (hasActive && typeof input.active !== "boolean") {
-      throw new TypeError("active must be a boolean");
+      throw badRequest("active must be a boolean");
     }
     if (hasValue && !hasValuedOn) {
-      throw new TypeError("valuedOn is required when valueMinor changes");
+      throw badRequest("valuedOn is required when valueMinor changes");
     }
     if (hasValuedOn && !hasValue) {
-      throw new TypeError("valueMinor is required when valuedOn changes");
+      throw badRequest("valueMinor is required when valuedOn changes");
     }
     const valueMinor = hasValue
       ? normalizeNonnegativeMinor(input.valueMinor ?? input.value_minor)
@@ -4385,7 +4391,7 @@ export class PgFinanceRepository {
       typeof assetIdOrInput === "object"
         ? assetIdOrInput?.assetId ?? assetIdOrInput?.asset_id
         : assetIdOrInput;
-    if (!assetId) throw new TypeError("assetId is required");
+    if (!assetId) throw badRequest("assetId is required");
     return this.updateManualAsset(workspaceId, {
       assetId,
       active: false,
@@ -4526,8 +4532,8 @@ export class PgFinanceRepository {
   ) {
     const sourceId = input.sourceId ?? input.source_id;
     const ownerUserId = input.ownerUserId ?? input.owner_user_id;
-    if (!sourceId) throw new TypeError("sourceId is required");
-    if (!ownerUserId) throw new TypeError("ownerUserId is required");
+    if (!sourceId) throw badRequest("sourceId is required");
+    if (!ownerUserId) throw badRequest("ownerUserId is required");
     const hasLabel = Object.hasOwn(input, "label");
     const hasBureau = Object.hasOwn(input, "bureau");
     const hasModel =
@@ -4662,32 +4668,6 @@ export class PgFinanceRepository {
       : null;
   }
 
-  async deleteManualAsset(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-  ) {
-    return this.#withTransaction(async (client) => {
-      await client.query(
-        `
-          DELETE FROM search_documents
-          WHERE workspace_id = $1
-            AND entity_type = 'manual_asset'
-            AND entity_id = $2
-        `,
-        [workspaceId, assetId],
-      );
-      const result = await client.query(
-        `
-          DELETE FROM manual_assets
-          WHERE workspace_id = $1 AND id = $2
-          RETURNING id
-        `,
-        [workspaceId, assetId],
-      );
-      return Boolean(result.rows[0]);
-    });
-  }
-
   async upsertManualAssetValuation(
     workspaceId = DEFAULT_WORKSPACE_ID,
     assetId,
@@ -4735,18 +4715,6 @@ export class PgFinanceRepository {
     });
   }
 
-  async takeManualAssetSnapshot(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-    input = {},
-  ) {
-    return this.upsertManualAssetValuation(
-      workspaceId,
-      assetId,
-      input,
-    );
-  }
-
   async getManualAssetValuations(
     workspaceId = DEFAULT_WORKSPACE_ID,
     assetIdOrOptions = null,
@@ -4788,14 +4756,6 @@ export class PgFinanceRepository {
       ],
     );
     return result.rows.map(mapManualAssetValuation);
-  }
-
-  async listManualAssetValuations(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-    options = {},
-  ) {
-    return this.getManualAssetValuations(workspaceId, assetId, options);
   }
 
   async listTransactionSplits(
@@ -4895,9 +4855,12 @@ export class PgFinanceRepository {
       activeAccountsOnly = false,
       merchant = null,
       dateMode = "posted",
+      unbounded = false,
     } = {},
   ) {
-    const boundedLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+    const boundedLimit = unbounded
+      ? PERIOD_TRANSACTION_LIMIT
+      : Math.max(1, Math.min(100, Number(limit) || 50));
     const normalizedSort = transactionSort(sort);
     const useBudgetMonth = dateMode === "budget";
     const decoded = decodeCursor(cursor, normalizedSort);
@@ -4905,9 +4868,9 @@ export class PgFinanceRepository {
       date: {
         cursor: `
           ($8::text IS NULL OR
-            (posted_on, id) < ($9::date, $10::text))
+            (occurred_on, id) < ($9::date, $10::text))
         `,
-        order: "posted_on DESC, id DESC",
+        order: "occurred_on DESC, id DESC",
       },
       merchant: {
         cursor: `
@@ -4915,11 +4878,11 @@ export class PgFinanceRepository {
             OR transaction_sort_merchant > $8
             OR (
               transaction_sort_merchant = $8
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_merchant ASC, posted_on DESC, id DESC",
+          "transaction_sort_merchant ASC, occurred_on DESC, id DESC",
       },
       category: {
         cursor: `
@@ -4927,11 +4890,11 @@ export class PgFinanceRepository {
             OR transaction_sort_category > $8
             OR (
               transaction_sort_category = $8
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_category ASC, posted_on DESC, id DESC",
+          "transaction_sort_category ASC, occurred_on DESC, id DESC",
       },
       cost: {
         cursor: `
@@ -4939,11 +4902,11 @@ export class PgFinanceRepository {
             OR transaction_sort_cost < $8::bigint
             OR (
               transaction_sort_cost = $8::bigint
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_cost DESC, posted_on DESC, id DESC",
+          "transaction_sort_cost DESC, occurred_on DESC, id DESC",
       },
     }[normalizedSort];
     const result = await this.#client().query(
@@ -5346,7 +5309,7 @@ export class PgFinanceRepository {
         includePending,
         search?.trim() || null,
         decoded?.key ?? null,
-        decoded?.posted_on ?? null,
+        decoded?.occurred_on ?? null,
         decoded?.id ?? null,
         boundedLimit + 1,
         status,
@@ -5385,6 +5348,7 @@ export class PgFinanceRepository {
       dateMode = "posted",
     } = {},
   ) {
+    // Analytics need the whole period: one query, not serial 100-row pages.
     const result = await this.listTransactions(workspaceId, {
       startOn,
       endOn,
@@ -5395,27 +5359,9 @@ export class PgFinanceRepository {
       activeAccountsOnly,
       merchant,
       dateMode,
-      limit: 100,
+      unbounded: true,
     });
-    const all = [...result.transactions];
-    let cursor = result.pageInfo.next_cursor;
-    while (cursor) {
-      const page = await this.listTransactions(workspaceId, {
-        startOn,
-        endOn,
-        includePending,
-        accountId,
-        category,
-        search,
-        activeAccountsOnly,
-        merchant,
-        dateMode,
-        limit: 100,
-        cursor,
-      });
-      all.push(...page.transactions);
-      cursor = page.pageInfo.next_cursor;
-    }
+    const all = result.transactions;
     return all.filter((transaction) => !transaction.split_needs_review);
   }
 
@@ -7615,37 +7561,14 @@ export class PgFinanceRepository {
     });
   }
 
-  async linkRefundToOriginal(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    transactionId,
-    originalTransactionId,
-  ) {
-    const result = await this.#client().query(
-      `
-        UPDATE transactions refund
-        SET original_transaction_id = original_transaction.id,
-            updated_at = now()
-        FROM transactions original_transaction
-        WHERE refund.workspace_id = $1
-          AND refund.id = $2
-          AND original_transaction.workspace_id = $1
-          AND original_transaction.id = $3
-          AND refund.id <> original_transaction.id
-        RETURNING
-          refund.id AS transaction_id,
-          refund.original_transaction_id
-      `,
-      [workspaceId, transactionId, originalTransactionId],
-    );
-    return result.rows[0] ?? null;
-  }
-
   async listSpendingCategories(
     workspaceId = DEFAULT_WORKSPACE_ID,
-    { includeMerged = false } = {},
+    { includeMerged = false, includeCounts = false } = {},
   ) {
-    const result = await this.#client().query(
-      `
+    // Transaction and budget counts scan every effective row; only screens
+    // that show them (category management) ask for them.
+    const countSources = includeCounts
+      ? `
         WITH category_transactions AS (
           SELECT
             effective.category_id,
@@ -7675,16 +7598,40 @@ export class PgFinanceRepository {
           GROUP BY category_id
         ),
         budget_counts AS (
+          -- Month-specific lines plus each category's current standing
+          -- budget, the entries a merge would move.
           SELECT
-            active_spending_category_id(
-              budget.workspace_id,
-              budget.category_id
-            ) AS category_id,
+            active_spending_category_id($1, budget.category_id) AS category_id,
             COUNT(*)::integer AS count
-          FROM budget_lines budget
-          WHERE budget.workspace_id = $1
+          FROM (
+            SELECT category_id
+            FROM budget_lines
+            WHERE workspace_id = $1
+            UNION ALL
+            SELECT standing.category_id
+            FROM (
+              SELECT DISTINCT ON (category_id) category_id, is_removed
+              FROM budget_default_revisions
+              WHERE workspace_id = $1
+                AND category_id IS NOT NULL
+              ORDER BY category_id, effective_month_on DESC
+            ) standing
+            WHERE NOT standing.is_removed
+          ) budget
           GROUP BY 1
         )
+        `
+      : `
+        WITH transaction_counts AS (
+          SELECT NULL::text AS category_id, 0 AS count WHERE false
+        ),
+        budget_counts AS (
+          SELECT NULL::text AS category_id, 0 AS count WHERE false
+        )
+      `;
+    const result = await this.#client().query(
+      `
+        ${countSources}
         SELECT
           category.*,
           CASE
@@ -7936,7 +7883,9 @@ export class PgFinanceRepository {
       }
       throw error;
     }
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === categoryId);
   }
 
@@ -8282,7 +8231,9 @@ export class PgFinanceRepository {
     if (changed === "invalid_parent") return { invalidParent: true };
     if (changed === "protected") return { protected: true };
     if (!changed) return null;
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === categoryId);
   }
 
@@ -8798,7 +8749,9 @@ export class PgFinanceRepository {
     if (result === "conflict") return { conflict: true };
     if (result === "self_merge") return { selfMerge: true };
     if (result === "protected") return { protected: true };
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === result);
   }
 
@@ -9009,6 +8962,7 @@ export class PgFinanceRepository {
     if (result === "conflict") return { conflict: true };
     const categories = await this.listSpendingCategories(workspaceId, {
       includeMerged: true,
+      includeCounts: true,
     });
     return categories.find((category) => category.id === result);
   }
@@ -9021,134 +8975,6 @@ export class PgFinanceRepository {
     return categories
       .slice(0, Math.max(1, Math.min(250, Number(limit) || 100)))
       .map((category) => category.path);
-
-    /* c8 ignore start -- retained for old-schema test doubles */
-    const result = await this.#client().query(
-      `
-        WITH base_categories AS (
-          SELECT DISTINCT
-            COALESCE(
-              transaction_override.category_primary,
-              cleanup_rule.category_primary,
-              merchant_override.category_primary,
-              original_transaction_override.category_primary,
-              original_cleanup_rule.category_primary,
-              original_merchant_override.category_primary,
-              original_transaction.category_primary,
-              t.category_primary
-            ) AS category
-          FROM transactions t
-          LEFT JOIN LATERAL (
-          SELECT rule.*
-          FROM transaction_cleanup_rules rule
-          WHERE rule.workspace_id = t.workspace_id
-            AND rule.enabled = true
-            AND transaction_cleanup_rule_matches(
-              rule.match_field,
-              rule.match_mode,
-              rule.normalized_match_value,
-              t.normalized_merchant,
-              t.normalized_name
-            )
-            AND transaction_cleanup_rule_amount_matches(
-              rule.match_amount_operator,
-              rule.match_amount_minor,
-              t.amount_minor
-            )
-          ORDER BY
-            (rule.match_mode = 'exact') DESC,
-            (rule.match_amount_operator IS NOT NULL) DESC,
-            (rule.match_field = 'normalized_merchant') DESC,
-            length(rule.normalized_match_value) DESC,
-            rule.updated_at DESC,
-            rule.id
-          LIMIT 1
-          ) cleanup_rule ON true
-          LEFT JOIN transactions original_transaction
-          ON original_transaction.id = t.original_transaction_id
-         AND original_transaction.workspace_id = t.workspace_id
-          LEFT JOIN LATERAL (
-          SELECT rule.*
-          FROM transaction_cleanup_rules rule
-          WHERE original_transaction.id IS NOT NULL
-            AND rule.workspace_id = original_transaction.workspace_id
-            AND rule.enabled = true
-            AND transaction_cleanup_rule_matches(
-              rule.match_field,
-              rule.match_mode,
-              rule.normalized_match_value,
-              original_transaction.normalized_merchant,
-              original_transaction.normalized_name
-            )
-            AND transaction_cleanup_rule_amount_matches(
-              rule.match_amount_operator,
-              rule.match_amount_minor,
-              original_transaction.amount_minor
-            )
-          ORDER BY
-            (rule.match_mode = 'exact') DESC,
-            (rule.match_amount_operator IS NOT NULL) DESC,
-            (rule.match_field = 'normalized_merchant') DESC,
-            length(rule.normalized_match_value) DESC,
-            rule.updated_at DESC,
-            rule.id
-          LIMIT 1
-          ) original_cleanup_rule ON true
-          LEFT JOIN categorization_overrides transaction_override
-          ON transaction_override.workspace_id = t.workspace_id
-         AND transaction_override.transaction_id = t.id
-          LEFT JOIN categorization_overrides merchant_override
-          ON merchant_override.workspace_id = t.workspace_id
-         AND merchant_override.transaction_id IS NULL
-         AND merchant_override.normalized_merchant = t.normalized_merchant
-          LEFT JOIN categorization_overrides original_transaction_override
-          ON original_transaction_override.workspace_id =
-              original_transaction.workspace_id
-         AND original_transaction_override.transaction_id =
-             original_transaction.id
-          LEFT JOIN categorization_overrides original_merchant_override
-          ON original_merchant_override.workspace_id =
-              original_transaction.workspace_id
-         AND original_merchant_override.transaction_id IS NULL
-         AND original_merchant_override.normalized_merchant =
-             original_transaction.normalized_merchant
-          WHERE t.workspace_id = $1
-            AND NOT EXISTS (
-              SELECT 1
-              FROM transaction_splits split_override
-              WHERE split_override.workspace_id = t.workspace_id
-                AND split_override.transaction_id = t.id
-            )
-            AND COALESCE(
-              transaction_override.category_primary,
-              cleanup_rule.category_primary,
-              merchant_override.category_primary,
-              original_transaction_override.category_primary,
-              original_cleanup_rule.category_primary,
-              original_merchant_override.category_primary,
-              original_transaction.category_primary,
-              t.category_primary
-            ) IS NOT NULL
-        ),
-        categories AS (
-          SELECT category FROM base_categories
-          UNION
-          SELECT split.category
-          FROM transaction_splits split
-          JOIN transactions transaction
-            ON transaction.workspace_id = split.workspace_id
-           AND transaction.id = split.transaction_id
-          WHERE split.workspace_id = $1
-        )
-        SELECT category
-        FROM categories
-        ORDER BY category
-        LIMIT $2
-      `,
-      [workspaceId, Math.max(1, Math.min(250, Number(limit) || 100))],
-    );
-    return result.rows.map((row) => row.category);
-    /* c8 ignore stop */
   }
 
   async getAccountSnapshots(
@@ -9347,21 +9173,73 @@ export class PgFinanceRepository {
     workspaceId = DEFAULT_WORKSPACE_ID,
     streams,
   ) {
+    // One set-based write per step instead of four statements per stream.
+    // A repeated id keeps its last occurrence, as sequential upserts would.
+    const rows = JSON.stringify([
+      ...new Map(
+        streams.map((stream) => [
+          stream.id,
+          {
+            ...stream,
+            classification_signals: stream.classification_signals ?? {},
+            transaction_ids: stream.transaction_ids ?? [],
+          },
+        ]),
+      ).values(),
+    ]);
     await this.#withTransaction(async (client) => {
-      const activeIds = streams.map((stream) => stream.id);
       await client.query(
         `
           UPDATE recurring_streams
           SET status = 'canceled', updated_at = now()
           WHERE workspace_id = $1
             AND status IN ('active', 'resumed', 'irregular')
-            AND NOT (id = ANY($2::text[]))
+            AND NOT (id IN (
+              SELECT s.id FROM jsonb_to_recordset($2::jsonb) AS s(id text)
+            ))
         `,
-        [workspaceId, activeIds],
+        [workspaceId, rows],
       );
-      for (const stream of streams) {
-        const inheritedOverride = await client.query(
-          `
+      // A user's classification follows the charges: a stream inherits the
+      // override of its own id or of a stream on the same account that
+      // shared one of its transactions, read before any link is replaced.
+      await client.query(
+        `
+          WITH incoming AS (
+            SELECT *
+            FROM jsonb_to_recordset($2::jsonb) AS s(
+              id text, service_family text, display_name text,
+              stream_type text, cadence text, account_id text,
+              expected_amount_minor bigint, min_amount_minor bigint,
+              max_amount_minor bigint, monthly_equivalent_minor bigint,
+              currency_code text, first_seen_on date, last_seen_on date,
+              next_expected_on date, confidence_basis_points integer,
+              status text, classification_signals jsonb,
+              transaction_ids text[]
+            )
+          )
+          INSERT INTO recurring_streams (
+            id, workspace_id, service_family, display_name, stream_type,
+            cadence, account_id, expected_amount_minor, min_amount_minor,
+            max_amount_minor, monthly_equivalent_minor, currency_code,
+            first_seen_on, last_seen_on, next_expected_on,
+            confidence_basis_points, status, classification_signals,
+            stream_type_override, override_source_finding_id,
+            override_updated_by, override_updated_at
+          )
+          SELECT
+            s.id, $1, s.service_family, s.display_name, s.stream_type,
+            s.cadence, s.account_id, s.expected_amount_minor,
+            s.min_amount_minor, s.max_amount_minor,
+            s.monthly_equivalent_minor, s.currency_code, s.first_seen_on,
+            s.last_seen_on, s.next_expected_on, s.confidence_basis_points,
+            s.status, s.classification_signals,
+            inherited.stream_type_override,
+            inherited.override_source_finding_id,
+            inherited.override_updated_by,
+            inherited.override_updated_at
+          FROM incoming s
+          LEFT JOIN LATERAL (
             SELECT
               r.stream_type_override,
               r.override_source_finding_id,
@@ -9371,108 +9249,64 @@ export class PgFinanceRepository {
             WHERE r.workspace_id = $1
               AND r.stream_type_override IS NOT NULL
               AND (
-                r.id = $2
+                r.id = s.id
                 OR (
-                  r.account_id IS NOT DISTINCT FROM $3
+                  r.account_id IS NOT DISTINCT FROM s.account_id
                   AND EXISTS (
                     SELECT 1
                     FROM recurring_stream_transactions rst
                     WHERE rst.stream_id = r.id
-                      AND rst.transaction_id = ANY($4::text[])
+                      AND rst.transaction_id = ANY(s.transaction_ids)
                   )
                 )
               )
             ORDER BY
-              (r.id = $2) DESC,
+              (r.id = s.id) DESC,
               r.override_updated_at DESC NULLS LAST,
               r.updated_at DESC
             LIMIT 1
-          `,
-          [
-            workspaceId,
-            stream.id,
-            stream.account_id,
-            stream.transaction_ids ?? [],
-          ],
-        );
-        const override = inheritedOverride.rows[0] ?? {};
-        await client.query(
-          `
-            INSERT INTO recurring_streams (
-              id, workspace_id, service_family, display_name, stream_type,
-              cadence, account_id, expected_amount_minor, min_amount_minor,
-              max_amount_minor, monthly_equivalent_minor, currency_code,
-              first_seen_on, last_seen_on, next_expected_on,
-              confidence_basis_points, status, classification_signals,
-              stream_type_override, override_source_finding_id,
-              override_updated_by, override_updated_at
-            )
-            VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9,
-              $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb,
-              $19, $20, $21, $22
-            )
-            ON CONFLICT (id) DO UPDATE SET
-              display_name = EXCLUDED.display_name,
-              stream_type = EXCLUDED.stream_type,
-              cadence = EXCLUDED.cadence,
-              account_id = EXCLUDED.account_id,
-              expected_amount_minor = EXCLUDED.expected_amount_minor,
-              min_amount_minor = EXCLUDED.min_amount_minor,
-              max_amount_minor = EXCLUDED.max_amount_minor,
-              monthly_equivalent_minor = EXCLUDED.monthly_equivalent_minor,
-              last_seen_on = EXCLUDED.last_seen_on,
-              next_expected_on = EXCLUDED.next_expected_on,
-              confidence_basis_points = EXCLUDED.confidence_basis_points,
-              classification_signals = EXCLUDED.classification_signals,
-              status = CASE
-                WHEN recurring_streams.status = 'canceled'
-                  AND EXCLUDED.status IN ('active', 'irregular')
-                  THEN 'resumed'
-                ELSE EXCLUDED.status
-              END,
-              updated_at = now()
-          `,
-          [
-            stream.id,
-            workspaceId,
-            stream.service_family,
-            stream.display_name,
-            stream.stream_type,
-            stream.cadence,
-            stream.account_id,
-            stream.expected_amount_minor,
-            stream.min_amount_minor,
-            stream.max_amount_minor,
-            stream.monthly_equivalent_minor,
-            stream.currency_code,
-            stream.first_seen_on,
-            stream.last_seen_on,
-            stream.next_expected_on,
-            stream.confidence_basis_points,
-            stream.status,
-            JSON.stringify(stream.classification_signals ?? {}),
-            override.stream_type_override ?? null,
-            override.override_source_finding_id ?? null,
-            override.override_updated_by ?? null,
-            override.override_updated_at ?? null,
-          ],
-        );
-        await client.query(
-          "DELETE FROM recurring_stream_transactions WHERE stream_id = $1",
-          [stream.id],
-        );
-        if (stream.transaction_ids?.length) {
-          await client.query(
-            `
-              INSERT INTO recurring_stream_transactions (stream_id, transaction_id)
-              SELECT $1, unnest($2::text[])
-              ON CONFLICT DO NOTHING
-            `,
-            [stream.id, stream.transaction_ids],
-          );
-        }
-      }
+          ) inherited ON true
+          ON CONFLICT (id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            stream_type = EXCLUDED.stream_type,
+            cadence = EXCLUDED.cadence,
+            account_id = EXCLUDED.account_id,
+            expected_amount_minor = EXCLUDED.expected_amount_minor,
+            min_amount_minor = EXCLUDED.min_amount_minor,
+            max_amount_minor = EXCLUDED.max_amount_minor,
+            monthly_equivalent_minor = EXCLUDED.monthly_equivalent_minor,
+            last_seen_on = EXCLUDED.last_seen_on,
+            next_expected_on = EXCLUDED.next_expected_on,
+            confidence_basis_points = EXCLUDED.confidence_basis_points,
+            classification_signals = EXCLUDED.classification_signals,
+            status = CASE
+              WHEN recurring_streams.status = 'canceled'
+                AND EXCLUDED.status IN ('active', 'irregular')
+                THEN 'resumed'
+              ELSE EXCLUDED.status
+            END,
+            updated_at = now()
+        `,
+        [workspaceId, rows],
+      );
+      await client.query(
+        `
+          DELETE FROM recurring_stream_transactions
+          WHERE stream_id IN (
+            SELECT s.id FROM jsonb_to_recordset($1::jsonb) AS s(id text)
+          )
+        `,
+        [rows],
+      );
+      await client.query(
+        `
+          INSERT INTO recurring_stream_transactions (stream_id, transaction_id)
+          SELECT s.id, unnest(s.transaction_ids)
+          FROM jsonb_to_recordset($1::jsonb) AS s(id text, transaction_ids text[])
+          ON CONFLICT DO NOTHING
+        `,
+        [rows],
+      );
     });
   }
 
@@ -9632,7 +9466,7 @@ export class PgFinanceRepository {
       const source = sourceResult.rows[0];
       if (!source) return null;
       if (!source.account_active) {
-        throw new TypeError(
+        throw badRequest(
           "Recurring patterns require an active account",
         );
       }
@@ -9642,7 +9476,7 @@ export class PgFinanceRepository {
       const normalizedMatchValue =
         source[matchField]?.trim() ?? "";
       if (!normalizedMatchValue) {
-        throw new TypeError(
+        throw badRequest(
           "Transaction has no stable merchant or statement match",
         );
       }
@@ -9877,8 +9711,15 @@ export class PgFinanceRepository {
             ) AS category_primary,
             effective_treatment.effective_cash_flow_role
               AS cash_flow_role
-          FROM recurring_stream_transactions rst
-          JOIN transactions t ON t.id = rst.transaction_id
+          -- Decorate only the newest occurrence, not every one.
+          FROM (
+            SELECT t.*
+            FROM recurring_stream_transactions rst
+            JOIN transactions t ON t.id = rst.transaction_id
+            WHERE rst.stream_id = r.id
+            ORDER BY t.posted_on DESC, t.id DESC
+            LIMIT 1
+          ) t
           LEFT JOIN transaction_effective_spending_treatments
             effective_treatment
             ON effective_treatment.workspace_id = t.workspace_id
@@ -9916,9 +9757,6 @@ export class PgFinanceRepository {
               rule.id
             LIMIT 1
           ) cleanup_rule ON true
-          WHERE rst.stream_id = r.id
-          ORDER BY t.posted_on DESC, t.id DESC
-          LIMIT 1
         ) current_transaction ON true
         LEFT JOIN LATERAL (
           SELECT
@@ -10055,7 +9893,7 @@ export class PgFinanceRepository {
     if (
       !["subscription", "bill", "frequent_spending"].includes(type)
     ) {
-      throw new TypeError("Invalid recurring classification");
+      throw badRequest("Invalid recurring classification");
     }
     return this.#withTransaction(async (client) => {
       if (type === "frequent_spending") {
@@ -10167,68 +10005,88 @@ export class PgFinanceRepository {
         `,
         [workspaceId, family],
       );
-      for (const finding of findings) {
-        if (deletedFindingIds.has(finding.id)) continue;
-        const findingKey = finding.finding_key ?? finding.id;
-        const preference = preferences.get(findingKey);
-        await client.query(
-          `
-            INSERT INTO insight_findings (
-              id, workspace_id, finding_key, family, finding_type, severity,
-              title, explanation, period_start, period_end, metrics, rule,
-              confidence_basis_points, evidence, actions, generated_at,
-              data_as_of, state, is_current, retired_at,
-              state_changed_at, state_changed_by
-            )
-            VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-              $11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb,
-              $16, $17, $18, true, NULL, $19, $20
-            )
-            ON CONFLICT (id) DO UPDATE SET
-              finding_key = EXCLUDED.finding_key,
-              severity = EXCLUDED.severity,
-              title = EXCLUDED.title,
-              explanation = EXCLUDED.explanation,
-              period_start = EXCLUDED.period_start,
-              period_end = EXCLUDED.period_end,
-              metrics = EXCLUDED.metrics,
-              rule = EXCLUDED.rule,
-              confidence_basis_points = EXCLUDED.confidence_basis_points,
-              evidence = EXCLUDED.evidence,
-              actions = EXCLUDED.actions,
-              generated_at = EXCLUDED.generated_at,
-              data_as_of = EXCLUDED.data_as_of,
-              is_current = true,
-              retired_at = NULL,
-              state = insight_findings.state,
-              state_changed_at = insight_findings.state_changed_at,
-              state_changed_by = insight_findings.state_changed_by
-          `,
-          [
-            finding.id,
-            workspaceId,
-            findingKey,
-            family,
-            finding.type,
-            finding.severity,
-            finding.title,
-            finding.explanation,
-            finding.period_start ?? null,
-            finding.period_end ?? null,
-            JSON.stringify(finding.metrics ?? {}),
-            JSON.stringify(finding.rule ?? {}),
-            finding.confidence_basis_points,
-            JSON.stringify(finding.evidence ?? []),
-            JSON.stringify(finding.actions ?? []),
-            finding.generated_at,
-            finding.data_as_of,
-            preference?.disposition ?? "active",
-            preference ? dateValue(preference.updated_at) : null,
-            preference?.updated_by ?? null,
-          ],
-        );
-      }
+      // One insert for the whole family; a repeated id keeps its last row.
+      const rows = [
+        ...new Map(
+          findings
+            .filter((finding) => !deletedFindingIds.has(finding.id))
+            .map((finding) => {
+              const findingKey = finding.finding_key ?? finding.id;
+              const preference = preferences.get(findingKey);
+              return [
+                finding.id,
+                {
+                  id: finding.id,
+                  finding_key: findingKey,
+                  finding_type: finding.type,
+                  severity: finding.severity,
+                  title: finding.title,
+                  explanation: finding.explanation,
+                  period_start: finding.period_start ?? null,
+                  period_end: finding.period_end ?? null,
+                  metrics: finding.metrics ?? {},
+                  rule: finding.rule ?? {},
+                  confidence_basis_points: finding.confidence_basis_points,
+                  evidence: finding.evidence ?? [],
+                  actions: finding.actions ?? [],
+                  generated_at: dateValue(finding.generated_at),
+                  data_as_of: dateValue(finding.data_as_of),
+                  state: preference?.disposition ?? "active",
+                  state_changed_at: preference
+                    ? dateValue(preference.updated_at)
+                    : null,
+                  state_changed_by: preference?.updated_by ?? null,
+                },
+              ];
+            }),
+        ).values(),
+      ];
+      if (!rows.length) return;
+      await client.query(
+        `
+          INSERT INTO insight_findings (
+            id, workspace_id, finding_key, family, finding_type, severity,
+            title, explanation, period_start, period_end, metrics, rule,
+            confidence_basis_points, evidence, actions, generated_at,
+            data_as_of, state, is_current, retired_at,
+            state_changed_at, state_changed_by
+          )
+          SELECT
+            f.id, $1, f.finding_key, $2, f.finding_type, f.severity,
+            f.title, f.explanation, f.period_start, f.period_end, f.metrics,
+            f.rule, f.confidence_basis_points, f.evidence, f.actions,
+            f.generated_at, f.data_as_of, f.state, true, NULL,
+            f.state_changed_at, f.state_changed_by
+          FROM jsonb_to_recordset($3::jsonb) AS f(
+            id text, finding_key text, finding_type text, severity text,
+            title text, explanation text, period_start date, period_end date,
+            metrics jsonb, rule jsonb, confidence_basis_points integer,
+            evidence jsonb, actions jsonb, generated_at timestamptz,
+            data_as_of timestamptz, state text, state_changed_at timestamptz,
+            state_changed_by text
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            finding_key = EXCLUDED.finding_key,
+            severity = EXCLUDED.severity,
+            title = EXCLUDED.title,
+            explanation = EXCLUDED.explanation,
+            period_start = EXCLUDED.period_start,
+            period_end = EXCLUDED.period_end,
+            metrics = EXCLUDED.metrics,
+            rule = EXCLUDED.rule,
+            confidence_basis_points = EXCLUDED.confidence_basis_points,
+            evidence = EXCLUDED.evidence,
+            actions = EXCLUDED.actions,
+            generated_at = EXCLUDED.generated_at,
+            data_as_of = EXCLUDED.data_as_of,
+            is_current = true,
+            retired_at = NULL,
+            state = insight_findings.state,
+            state_changed_at = insight_findings.state_changed_at,
+            state_changed_by = insight_findings.state_changed_by
+        `,
+        [workspaceId, family, JSON.stringify(rows)],
+      );
     });
   }
 
@@ -10237,7 +10095,7 @@ export class PgFinanceRepository {
     { family = null, scope = "active", limit = 100, offset = 0 } = {},
   ) {
     if (!["active", "archive", "all"].includes(scope)) {
-      throw new TypeError("Invalid insight finding scope");
+      throw badRequest("Invalid insight finding scope");
     }
     const result = await this.#client().query(
       `
@@ -10516,12 +10374,6 @@ export class PgFinanceRepository {
       [workspaceId],
     );
     return result.rows.map(mapInsightLlmCallStatus);
-  }
-
-  async getInsightLlmCallStatuses(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-  ) {
-    return this.listInsightLlmCallStatuses(workspaceId);
   }
 
   async getInsightLlmCallStatus(
@@ -10858,7 +10710,7 @@ export class PgFinanceRepository {
       confirm: "resolved",
     };
     if (action !== "delete" && !targetStates[action]) {
-      throw new TypeError("Unsupported insight transition");
+      throw badRequest("Unsupported insight transition");
     }
     const allowedReasons = new Set([
       "not_subscription",
@@ -10871,7 +10723,7 @@ export class PgFinanceRepository {
         ? reasonCode ?? "other_false_positive"
         : null;
     if (normalizedReason && !allowedReasons.has(normalizedReason)) {
-      throw new TypeError("Unsupported insight feedback reason");
+      throw badRequest("Unsupported insight feedback reason");
     }
 
     return this.#withTransaction(async (client) => {
@@ -11017,7 +10869,7 @@ export class PgFinanceRepository {
     };
     const targetState = targetStates[action];
     if (!targetState) {
-      throw new TypeError("Unsupported bulk insight transition");
+      throw badRequest("Unsupported bulk insight transition");
     }
     const allowedReasons = new Set([
       "not_subscription",
@@ -11031,17 +10883,17 @@ export class PgFinanceRepository {
       action === "report_incorrect" &&
       !allowedReasons.has(normalizedReason)
     ) {
-      throw new TypeError("Unsupported insight feedback reason");
+      throw badRequest("Unsupported insight feedback reason");
     }
     if (action !== "report_incorrect" && reasonCode != null) {
-      throw new TypeError(
+      throw badRequest(
         "reasonCode is only supported for incorrect insights",
       );
     }
 
     const ids = [...new Set(findingIds)];
     if (!ids.length || ids.length !== findingIds.length) {
-      throw new TypeError(
+      throw badRequest(
         "findingIds must contain unique insight finding IDs",
       );
     }
@@ -11436,6 +11288,14 @@ export class PgFinanceRepository {
       : null;
   }
 
+  async getWorkspaceTimezone(workspaceId = DEFAULT_WORKSPACE_ID) {
+    const result = await this.#client().query(
+      `SELECT timezone FROM workspaces WHERE id = $1`,
+      [workspaceId],
+    );
+    return result.rows[0]?.timezone || "America/Los_Angeles";
+  }
+
   async getDataFreshness(workspaceId = DEFAULT_WORKSPACE_ID) {
     const result = await this.#client().query(
       `
@@ -11447,6 +11307,13 @@ export class PgFinanceRepository {
               ELSE c.last_synced_at
             END
           ) AS data_as_of,
+          max(
+            CASE
+              WHEN c.freshness_mode = 'manual'
+                THEN c.imported_through_on::timestamptz
+              ELSE c.last_synced_at
+            END
+          ) AS last_synced_at,
           bool_or(
             c.status IN ('error', 'reauth_required')
             OR (
@@ -11558,6 +11425,8 @@ export class PgFinanceRepository {
     }
     return {
       data_as_of: dateValue(row.data_as_of),
+      last_synced_at: dateValue(row.last_synced_at),
+      attention_count: staleCount + manualDueCount + errorCount,
       partial:
         Boolean(row.has_errors) ||
         !hasSuccessfulSync ||
@@ -12048,6 +11917,7 @@ function mapTransaction(
     authorized_at: dateValue(row.authorized_at),
     posted_at: dateValue(row.posted_at),
     posted_on: String(row.posted_on),
+    occurred_on: transactionOccurredOn(row),
     pending: row.pending,
     cash_flow_role: effectiveCashFlowRole,
     excluded_from_spending:

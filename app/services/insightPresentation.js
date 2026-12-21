@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "../intl.js";
 import { formatMinorMoney } from "../currency.js";
 
 const PURE_CONTEXT_TYPES = new Set([
@@ -452,7 +453,7 @@ function insightTimeframeFromFinding(finding, family) {
 function compactDate(value) {
   const date = new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",

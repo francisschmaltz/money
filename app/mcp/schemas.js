@@ -223,7 +223,7 @@ export const FINANCE_TOOL_INPUT_SCHEMAS = Object.freeze({
     min_amount: safeAmountSchema.optional(),
     max_amount: safeAmountSchema.optional(),
     currency: currencySchema.optional(),
-    limit: boundedLimit(20, 25),
+    limit: boundedLimit(10, 25),
     cursor: cursorSchema.optional(),
   }).superRefine((value, context) => {
     if (

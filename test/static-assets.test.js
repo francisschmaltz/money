@@ -3,31 +3,6 @@ import test from "node:test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 
-import { stableAssetCacheOptions } from "../app/app.js";
-
-test("stable asset paths are revalidated instead of marked immutable", () => {
-  assert.deepEqual(stableAssetCacheOptions({ production: true }), {
-    immutable: false,
-    maxAge: "1h",
-  });
-  assert.deepEqual(stableAssetCacheOptions({ production: false }), {
-    immutable: false,
-    maxAge: 0,
-  });
-});
-
-test("first-party asset revisions change with the current deployment", async () => {
-  const head = await readFile(
-    path.resolve("app/views/partials/head.ejs"),
-    "utf8",
-  );
-  assert.match(head, /\/css\/money\.css\?v=38/);
-  assert.match(head, /\/js\/theme\.js\?v=1/);
-  assert.match(head, /\/js\/charts\.js\?v=7/);
-  assert.match(head, /\/js\/money\.js\?v=34/);
-  assert.match(head, /\/js\/transactions\.js\?v=4/);
-});
-
 test("Format Rules keeps amount and cleanup controls compact", async () => {
   const styles = await readFile(
     path.resolve("app/public/css/money.css"),
@@ -40,12 +15,43 @@ test("Format Rules keeps amount and cleanup controls compact", async () => {
   );
   assert.match(
     styles,
-    /\.cleanup-rule-form__amount-toggle input\[type="checkbox"\]\s*\{[\s\S]*?width:\s*17px;[\s\S]*?min-height:\s*0;/,
+    /:where\(input\[type="checkbox"\], input\[type="radio"\]\)\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/,
   );
   assert.match(
     styles,
     /\.cleanup-rule-form fieldset > \.cleanup-edit-field\s*\{[\s\S]*?grid-template-columns:\s*minmax\(130px, 0\.34fr\) minmax\(0, 1fr\);/,
   );
+});
+
+test("controls share one depth: border, bottom drop and sheen", async () => {
+  const styles = await readFile(
+    path.resolve("app/public/css/money.css"),
+    "utf8",
+  );
+  const rule = (selector) => {
+    const start = styles.indexOf(`\n${selector} {`);
+    assert.notEqual(start, -1, `${selector} rule exists`);
+    return styles.slice(start, styles.indexOf("}", start));
+  };
+
+  assert.match(rule(".button"), /border: 1px solid var\(--control-border\);/);
+  assert.match(rule(".button"), /background-image: var\(--control-sheen\);/);
+  assert.match(rule(".button"), /box-shadow: var\(--control-shadow\);/);
+  assert.doesNotMatch(styles, /\.button:hover:not\(:disabled\) \{\s*transform/);
+  assert.match(rule(".button--ghost"), /background-image: none;[\s\S]*box-shadow: none;/);
+  // A tone or variant sets its fill with background-color, so the sheen stays.
+  for (const selector of [
+    ".button--dark",
+    ".status-pill--good",
+    ".status-pill--insight-failed",
+    ".category-classification",
+    ".category-classification--fixed",
+    ".category-classification--system",
+  ]) {
+    assert.doesNotMatch(rule(selector), /\bbackground:/, selector);
+  }
+  // Category tags are tags: they share the tag rule rather than copy it.
+  assert.match(styles, /\.tag,\n\.status-pill,\n\.category-classification \{/);
 });
 
 test("Calibre is limited to display typography", async () => {
@@ -56,7 +62,7 @@ test("Calibre is limited to display typography", async () => {
 
   assert.match(
     head,
-    /<link rel="stylesheet" href="https:\/\/fonts\.yaboiii\.com\/wss\/fonts\?v=3" type="text\/css" as="style">/,
+    /<link rel="stylesheet" href="https:\/\/fonts\.yaboiii\.com\/wss\/fonts\?v=3">/,
   );
   assert.doesNotMatch(styles, /CalibreWeb-R-(?:Regular|Medium|Semibold)\.woff/);
   assert.match(styles, /--font-display:\s*"Calibre", var\(--font-system\);/);
@@ -66,15 +72,16 @@ test("Calibre is limited to display typography", async () => {
   );
   assert.match(
     styles,
-    /h3,\s*h4\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*600;/,
+    /h3,\s*h4\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*700;/,
   );
   assert.match(
     styles,
-    /\.eyebrow,\s*\.card-kicker\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*400;/,
+    /\.brand\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*700;/,
   );
-  assert.match(
+  assert.match(styles, /b,\s*strong\s*\{\s*font-weight:\s*600;\s*\}/);
+  assert.doesNotMatch(
     styles,
-    /\.brand\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*600;/,
+    /\.eyebrow,\s*\.card-kicker\s*\{[^}]*font-family:\s*var\(--font-display\)/,
   );
   assert.match(styles, /body\s*\{[^}]*font-family:\s*var\(--font-system\);/);
 });
@@ -135,7 +142,25 @@ test("Settings insight controls call the protected toggle, run, and clear endpoi
   assert.match(controls, /\/api\/v1\/settings\/insights\/run/);
   assert.match(controls, /data-insights-clear/);
   assert.match(controls, /method: "DELETE"/);
-  assert.match(controls, /window\.confirm\(warning\)/);
+  assert.match(controls, /await confirmAction\(\{[\s\S]*?message: warning,/);
+});
+
+test("browser JSON calls share one CSRF helper and confirmations stay styled", async () => {
+  const money = await readFile(
+    path.resolve("app/public/js/money.js"),
+    "utf8",
+  );
+  const start = money.indexOf("async function api(");
+  const end = money.indexOf("function confirmAction(", start);
+  const apiHelper = money.slice(start, end);
+
+  assert.ok(start >= 0);
+  assert.ok(end > start);
+  assert.match(apiHelper, /"X-CSRF-Token":/);
+  assert.match(apiHelper, /error\.status = response\.status;/);
+  assert.equal(money.match(/meta\[name="csrf-token"\]/g)?.length, 1);
+  assert.doesNotMatch(money, /window\.confirm\(/);
+  assert.match(money, /dialog\.className = "insight-confirm-dialog";/);
 });
 
 test("manual asset entry accepts formatted money and refreshes saved production data", async () => {
@@ -176,13 +201,9 @@ test("account aliases stay in local storage and never call the backend", async (
   assert.doesNotMatch(accountAliasCode, /\bfetch\s*\(/);
 });
 
-test("account sync times are formatted in the browser timezone", async () => {
-  const [accounts, money] = await Promise.all([
-    readFile(path.resolve("app/views/accounts.ejs"), "utf8"),
-    readFile(path.resolve("app/public/js/money.js"), "utf8"),
-  ]);
+test("local date-times are formatted in the browser timezone", async () => {
+  const money = await readFile(path.resolve("app/public/js/money.js"), "utf8");
 
-  assert.match(accounts, /data-local-date-time="<%= institutionAccount\.syncedAt %>"/);
   assert.match(money, /new Intl\.DateTimeFormat\(undefined,/);
   assert.match(money, /new Date\(element\.dataset\.localDateTime\)/);
   assert.doesNotMatch(
@@ -296,7 +317,7 @@ test("insight bulk selection sends one guarded batch action", async () => {
   assert.match(bulkActions, /finding_ids: findingIds/);
   assert.match(bulkActions, /reason_code: reason\?\.value/);
   assert.match(bulkActions, /\/api\/v1\/insights\/batch-action/);
-  assert.match(bulkActions, /"X-CSRF-Token": csrfToken/);
+  assert.match(bulkActions, /await api\("\/api\/v1\/insights\/batch-action"/);
   assert.doesNotMatch(bulkActions, /action === "delete"/);
 });
 
@@ -338,7 +359,7 @@ test("future equity keeps the standard card spacing", async () => {
 
   assert.match(
     money,
-    /\.future-equity-card\s*\{[^}]*margin-top:\s*18px;/,
+    /\.future-equity-card\s*\{[^}]*margin-top:\s*16px;/,
   );
 });
 

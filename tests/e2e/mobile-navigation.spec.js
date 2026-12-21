@@ -41,3 +41,46 @@ test("mobile navigation exposes its state and dismisses predictably", async ({
   await expect(trigger).toHaveAccessibleName("Open navigation");
   await expect(trigger).toBeFocused();
 });
+
+test.describe("touch screens", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  test("small controls keep a 44px touch area", async ({ page }) => {
+    await page.goto("/transactions");
+
+    const reach = await page.evaluate(() => {
+      // A tap 21px above or below a control's center lands on the control.
+      const reaches = (selector) => {
+        const control = document.querySelector(selector);
+        control.scrollIntoView({ block: "center", behavior: "instant" });
+        const bounds = control.getBoundingClientRect();
+        const x = bounds.left + bounds.width / 2;
+        const y = bounds.top + bounds.height / 2;
+        return {
+          height: Math.round(bounds.height),
+          reached: [y - 21, y + 21].every((point) =>
+            control.contains(document.elementFromPoint(x, point)),
+          ),
+        };
+      };
+      return {
+        coarse: matchMedia("(pointer: coarse)").matches,
+        apply: reaches("[data-transaction-filter-submit]"),
+        search: reaches(".search-trigger"),
+        group: reaches(".spending-group-control > a"),
+      };
+    });
+
+    // Apply sits beside the search field, so it takes the 36px field height.
+    expect(reach).toEqual({
+      coarse: true,
+      apply: { height: 36, reached: true },
+      search: { height: 28, reached: true },
+      group: { height: 24, reached: true },
+    });
+  });
+});

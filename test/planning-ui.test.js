@@ -5,19 +5,27 @@ import { readFile } from "node:fs/promises";
 
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { DEMO_VIEWER, demoServices } from "./support/demo.js";
+import { formatMoney, viewHelpers } from "../app/routes/web.js";
 
 const viewsRoot = path.resolve("app/views");
 
+// The same model the web router renders /plan with, from the real services
+// over the seeded demo.
+const { financeService, planningService } = await demoServices(test);
+const overview = await planningService.getPlanningOverview({ month_on: null });
+const freshnessLabel = await financeService.getFreshnessLabel();
+
+const escapeRegExp = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 async function renderPlan(overrides = {}) {
-  const overview =
-    await createDemoPlanningService().getPlanningOverview();
   return ejs.renderFile(path.join(viewsRoot, "plan.ejs"), {
-    ...buildDemoModel(),
     ...overview,
-    formatMoney,
+    freshnessLabel,
+    planning: overview,
+    viewer: DEMO_VIEWER,
+    ...viewHelpers,
     activePath: "/plan",
     currentPath: "/plan",
     pageTitle: "Plan",
@@ -77,10 +85,6 @@ test("Dashboard and Plan share the same link-free Safe to Spend component", asyn
   );
   assert.match(
     source,
-    /\.safe-to-spend-breakdown \{[\s\S]*?font-size: 0\.9rem;/,
-  );
-  assert.match(
-    source,
     /\.safe-to-spend-help summary:focus-visible \{[\s\S]*?box-shadow:/,
   );
   assert.doesNotMatch(partial, /quiet-link|Cash details|<a\b/);
@@ -101,24 +105,72 @@ test("Dashboard and Plan share the same link-free Safe to Spend component", asyn
 });
 
 test("Plan keeps recurring obligations outside Spending while showing their due details", async () => {
-  const overview =
-    await createDemoPlanningService().getPlanningOverview();
   const html = await renderPlan();
+  const section = html.match(
+    /<section id="obligations"[\s\S]*?<\/section>/,
+  )?.[0];
 
+  assert.ok(section, "expected an obligations section");
   assert.deepEqual(
-    overview.obligations.map((obligation) => obligation.name),
-    ["Wells Fargo Auto"],
+    overview.obligations.map((obligation) => obligation.name).sort(),
+    ["Parkside Residences", "Seacomm Loan", "Wells Fargo Auto"],
   );
   assert.match(html, /id="obligations-heading">Obligations<\/h2>/);
   assert.match(
     html,
-    /Outside Spending, but reserved in Safe to Spend\./,
+    /Reserved in Safe to Spend and kept out of Spending\./,
   );
   assert.match(
-    html,
-    /Wells Fargo Auto[\s\S]*?Monthly · Everyday checking[\s\S]*?href="\/transactions\?transaction=txn_wells_fargo_auto">Paid <time datetime="2026-07-16">Jul 16, 2026<\/time><\/a>[\s\S]*?Next <time datetime="2026-08-16">Aug 16, 2026<\/time>[\s\S]*?>Paid<[\s\S]*?\$1,000\.00/,
+    section,
+    new RegExp(`>${overview.obligations.length} active<`),
   );
-  assert.doesNotMatch(html, /Con Edison[\s\S]*?id="goals"/);
+  const rows = section.split('class="recurring-row obligation-row"').slice(1);
+  assert.equal(rows.length, overview.obligations.length);
+  const rowFor = (obligation) =>
+    rows.find((row) =>
+      row.includes(`href="/recurring?item=${obligation.id}"`),
+    );
+  const dateLabel = "[A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+
+  for (const obligation of overview.obligations) {
+    const row = rowFor(obligation);
+    assert.ok(row, `expected a row for ${obligation.name}`);
+    assert.match(row, new RegExp(`>${escapeRegExp(obligation.name)}</a>`));
+    assert.match(
+      row,
+      new RegExp(`Monthly · ${escapeRegExp(obligation.account_name)}<`),
+    );
+    assert.match(
+      row,
+      new RegExp(`obligation-row__status--${obligation.status}"`),
+    );
+    assert.match(
+      row,
+      new RegExp(
+        `<strong>${escapeRegExp(formatMoney(obligation.expected_amount))}</strong>`,
+      ),
+    );
+  }
+
+  // Rent posts on the 1st, so this month's rent is always already paid.
+  const paid = overview.obligations.filter(
+    (obligation) => obligation.status === "paid",
+  );
+  assert.ok(
+    paid.some((obligation) => obligation.name === "Parkside Residences"),
+  );
+  for (const obligation of paid) {
+    assert.match(
+      rowFor(obligation),
+      new RegExp(
+        `href="/transactions\\?transaction=${escapeRegExp(obligation.last_payment.transaction_id)}">` +
+          `Paid <time datetime="${obligation.last_payment.paid_on}">${dateLabel}</time></a>` +
+          `\\s*· Next <time datetime="${obligation.next_due_on}">${dateLabel}</time>` +
+          `[\\s\\S]*?>Paid</span>`,
+      ),
+    );
+  }
+  assert.doesNotMatch(section, /Con Edison/);
 });
 
 test("the standing budget is view-only by default with linked category status", async () => {
@@ -142,7 +194,7 @@ test("the standing budget is view-only by default with linked category status", 
     plan,
     /data-endpoint="\/api\/v1\/plan\/budget\/<%= encodeURIComponent\(line\.category_id\) %>"/,
   );
-  assert.match(plan, /90-day monthly income/);
+  assert.match(plan, /Monthly income/);
   assert.match(plan, /Estimated leftover/);
   assert.match(plan, /Actual leftover/);
   assert.match(plan, /data-budget-add-tracking/);
@@ -238,8 +290,10 @@ test("goal cards are summaries and all goal changes live in dialogs", async () =
 });
 
 test("budget rows use taxonomy-wide previous actuals and disclose goal offsets", async () => {
-  const overview =
-    await createDemoPlanningService().getPlanningOverview();
+  const diningId = overview.budget.lines.find(
+    (line) => line.category === "Dining",
+  )?.category_id;
+  assert.ok(diningId, "expected a seeded Dining budget line");
   const money = (amount_minor) => ({
     amount_minor,
     currency: "USD",
@@ -249,7 +303,7 @@ test("budget rows use taxonomy-wide previous actuals and disclose goal offsets",
       ...overview.budget,
       goal_attributed_total: money(3_500),
       lines: overview.budget.lines.map((line) =>
-        line.category_id === "category_dining"
+        line.category_id === diningId
           ? {
               ...line,
               direct_goal_attributed: money(3_500),
@@ -264,14 +318,14 @@ test("budget rows use taxonomy-wide previous actuals and disclose goal offsets",
       goal_attributed_total: money(7_000_000),
       lines: [
         {
-          category_id: "category_dining",
+          category_id: diningId,
           category: "Dining",
           actual: money(999_999),
         },
       ],
       category_actuals: [
         {
-          category_id: "category_dining",
+          category_id: diningId,
           category: "Dining",
           name: "Dining",
           parent_category_id: null,
@@ -290,7 +344,11 @@ test("budget rows use taxonomy-wide previous actuals and disclose goal offsets",
   );
   assert.match(
     html,
-    /href="\/transactions\?category=category_dining">Dining<\/a>[\s\S]*?budget-cell-label">Actual<\/span>[\s\S]*?From goals: \$35\.00[\s\S]*?budget-cell-label">Previous month<\/span><span class="budget-cell-value">\$123\.45<\/span>[\s\S]*?From goals: \$70\.00/,
+    new RegExp(
+      `href="/transactions\\?category=${escapeRegExp(encodeURIComponent(diningId))}">Dining</a>` +
+        /[\s\S]*?budget-cell-label">Actual<\/span>[\s\S]*?From goals: \$35\.00[\s\S]*?budget-cell-label">Previous month<\/span><span class="budget-cell-value">\$123\.45<\/span>[\s\S]*?From goals: \$70\.00/
+          .source,
+    ),
   );
   assert.doesNotMatch(html, /\$9,999\.99/);
 });
@@ -394,4 +452,22 @@ test("finished goals show positive over and unused amounts with uncapped usage",
     finishedSection,
     /You tend to spend 10% more on vacation goals than planned\./,
   );
+});
+
+test("Plan gathers its alerts into one callout", async () => {
+  const alerts = [
+    { code: "budget_overspent", message: "Groceries is $10.00 over its July 2026 plan." },
+    { code: "budget_overspent", message: "Travel is $20.00 over its July 2026 plan." },
+  ];
+  const html = await renderPlan({ alerts });
+
+  assert.equal(html.match(/class="plan-alerts"/g)?.length, 1);
+  assert.match(html, /<h2 id="plan-alerts-heading">2 things need attention<\/h2>/);
+  for (const alert of alerts) {
+    assert.match(html, new RegExp(`<li>${escapeRegExp(alert.message)}</li>`));
+  }
+
+  const single = await renderPlan({ alerts: alerts.slice(0, 1) });
+  assert.match(single, /<h2 id="plan-alerts-heading">Needs attention<\/h2>/);
+  assert.doesNotMatch(await renderPlan({ alerts: [] }), /plan-alerts/);
 });

@@ -49,7 +49,7 @@ function daysBetween(start, end) {
   );
 }
 
-test("the production repository path paginates a split-aware 90-day analysis past a non-spending first page", async () => {
+test("the production repository path reads a split-aware 90-day analysis past a non-spending first page in one query", async () => {
   const rows = Array.from({ length: 205 }, (_, index) => {
     const postedOn = new Date("2026-07-28T00:00:00.000Z");
     postedOn.setUTCDate(postedOn.getUTCDate() - (index % 90));
@@ -214,7 +214,7 @@ test("the production repository path paginates a split-aware 90-day analysis pas
       (call) =>
         call.params[1] === "2026-01-30" &&
         call.params[2] === "2026-07-29",
-    ).length >= 3,
+    ).length === 1,
   );
   assert.ok(
     transactionQueries

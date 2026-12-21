@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 export const DEFAULT_APPEARANCE_PREFERENCE = "system";
 export const APPEARANCE_PREFERENCES = Object.freeze([
   DEFAULT_APPEARANCE_PREFERENCE,
@@ -16,7 +17,7 @@ export function isAppearancePreference(value) {
 
 function assertAppearancePreference(value) {
   if (!isAppearancePreference(value)) {
-    throw new TypeError(
+    throw badRequest(
       "appearance must be exactly system, light, or dark",
     );
   }
@@ -25,7 +26,7 @@ function assertAppearancePreference(value) {
 
 function assertUserId(value) {
   if (typeof value !== "string" || !value.trim()) {
-    throw new TypeError("userId is required");
+    throw badRequest("userId is required");
   }
   return value;
 }
@@ -38,7 +39,7 @@ export class AppearancePreferenceService {
       typeof repository?.getUserAppearancePreference !== "function" ||
       typeof repository?.updateUserAppearancePreference !== "function"
     ) {
-      throw new TypeError(
+      throw badRequest(
         "An appearance preference repository is required.",
       );
     }
@@ -61,28 +62,8 @@ export class AppearancePreferenceService {
   }
 }
 
-export class DemoAppearancePreferenceService {
-  #preferences = new Map();
-
-  async getAppearancePreference(userId) {
-    const id = assertUserId(userId);
-    return this.#preferences.get(id) ?? DEFAULT_APPEARANCE_PREFERENCE;
-  }
-
-  async setAppearancePreference(userId, appearance) {
-    const id = assertUserId(userId);
-    const preference = assertAppearancePreference(appearance);
-    this.#preferences.set(id, preference);
-    return preference;
-  }
-}
-
 export function createAppearancePreferenceService({ repository } = {}) {
   return new AppearancePreferenceService({ repository });
-}
-
-export function createDemoAppearancePreferenceService() {
-  return new DemoAppearancePreferenceService();
 }
 
 export function createAppearancePreferenceResolver({

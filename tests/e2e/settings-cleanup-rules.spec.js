@@ -114,8 +114,16 @@ test("one-time cleanup can hand an edit to a new rule", async ({
     },
   );
 
+  await page.goto("/transactions?q=Whole%20Foods");
+  const href = await page
+    .locator(".transaction-row")
+    .filter({ hasText: "Dinner supplies for the family visit" })
+    .getAttribute("href");
+  const wholeFoods = new URL(href, page.url()).searchParams.get(
+    "transaction",
+  );
   await page.goto(
-    "/format-rules?transaction=txn_whole_foods#transaction-cleanup",
+    `/format-rules?transaction=${wholeFoods}#transaction-cleanup`,
   );
   await page
     .getByRole("button", { name: /Apply to \d+ selected/ })
@@ -128,13 +136,19 @@ test("one-time cleanup can hand an edit to a new rule", async ({
   await saveAsRule.click();
 
   await expect(page).toHaveURL(
-    /\/format-rules\?transaction=txn_whole_foods#transaction-cleanup$/,
+    new RegExp(
+      `/format-rules\\?transaction=${wholeFoods}#transaction-cleanup$`,
+    ),
   );
   const dialog = page.getByRole("dialog", { name: "New rule" });
   await expect(dialog).toBeVisible();
+  // The seeded row carries a provider merchant, so the rule matches it.
+  await expect(
+    dialog.getByRole("combobox", { name: "Match field" }),
+  ).toHaveValue("normalized_merchant");
   await expect(
     dialog.getByRole("textbox", { name: "Match text" }),
-  ).toHaveValue("WHOLE FOODS MKT #1024");
+  ).toHaveValue("Whole Foods Market");
   await expect(
     dialog.locator("[data-cleanup-rule-display-name]"),
   ).toHaveValue("Whole Foods Market");

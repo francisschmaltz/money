@@ -6,12 +6,16 @@ import {
   PLANNING_WRITE_TOOL_NAMES,
 } from "../app/mcp/constants.js";
 import { registerPlanningTools } from "../app/mcp/planningTools.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { workspaceDate } from "../app/services/planningAnalytics.js";
 import { PlanningService } from "../app/services/planningService.js";
+import { demoServices } from "./support/demo.js";
+
+// Read-only tests share one seeded demo; tests that write get their own.
+const demo = await demoServices(test);
 
 function registry(
   accessScope,
-  planningService = createDemoPlanningService(),
+  planningService = demo.planningService,
 ) {
   const tools = new Map();
   registerPlanningTools(
@@ -27,6 +31,82 @@ function registry(
     },
   );
   return tools;
+}
+
+// The real service with some methods replaced, leaving the runtime intact.
+function withOverrides(service, overrides) {
+  return new Proxy(service, {
+    get(target, property) {
+      if (Object.hasOwn(overrides, property)) return overrides[property];
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function addDays(date, days) {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+async function goalNamed(planningService, name) {
+  const listed = await planningService.listFinanceGoals({ status: "all" });
+  const goal = listed.data.goals.find((row) => row.name === name);
+  assert.ok(goal, `the demo has a "${name}" goal`);
+  return goal;
+}
+
+async function goalVersion(planningService, goalId) {
+  const detail = await planningService.getFinanceGoal({ goal_id: goalId });
+  return detail.data.goal.version;
+}
+
+async function postedTransactions(financeService, search, limit = 1) {
+  const listed = await financeService.listTransactions({
+    search,
+    status: "posted",
+    limit,
+  });
+  assert.equal(listed.data.transactions.length, limit, search);
+  return listed.data.transactions;
+}
+
+// A cash-funded goal that spent `spentMinor` of a real purchase, then
+// finished as completed.
+async function completedGoal(
+  planningService,
+  { name, purpose, plannedMinor, spentMinor, transactionId },
+) {
+  const created = await planningService.createFinanceGoal({
+    name,
+    purpose,
+    target_amount_minor: plannedMinor,
+  });
+  const goalId = created.changed.after.id;
+  await planningService.allocateFinanceGoal({
+    goal_id: goalId,
+    source: "cash",
+    amount_minor: plannedMinor,
+    expected_version: created.changed.after.version,
+  });
+  const spending = await planningService.getTransactionGoalSpending({
+    transaction_id: transactionId,
+  });
+  await planningService.spendFromFinanceGoal({
+    transaction_id: transactionId,
+    goal_id: goalId,
+    source: "cash",
+    amount_minor: spentMinor,
+    expected_goal_version: await goalVersion(planningService, goalId),
+    expected_transaction_version: spending.data.goal_spend_version,
+  });
+  await planningService.finishFinanceGoal({
+    goal_id: goalId,
+    expected_version: await goalVersion(planningService, goalId),
+    outcome: "completed",
+  });
+  return goalId;
 }
 
 test("read credentials discover planning reads but never plan writes", () => {
@@ -85,8 +165,9 @@ test("planning tool copy explains effective transfer eligibility and budget nett
   );
 });
 
-test("plan credentials discover annotated writes and return plan-change receipts", async () => {
-  const tools = registry("plan:write");
+test("plan credentials discover annotated writes and return plan-change receipts", async (t) => {
+  const { planningService } = await demoServices(t);
+  const tools = registry("plan:write", planningService);
   assert.equal(
     tools.size,
     PLANNING_READ_TOOL_NAMES.length +
@@ -127,10 +208,7 @@ test("plan credentials discover annotated writes and return plan-change receipts
     replay.structuredContent.data.audit_event_id,
     first.structuredContent.data.audit_event_id,
   );
-  assert.equal(
-    first.structuredContent.data.change.goal.name,
-    input.name,
-  );
+  assert.match(first.structuredContent.data.change.after.id, /^goal_/);
   assert.equal(first.structuredContent.data.change.before, null);
   assert.equal(
     first.structuredContent.data.change.after.name,
@@ -138,17 +216,19 @@ test("plan credentials discover annotated writes and return plan-change receipts
   );
 });
 
-test("MCP goal finishing releases unused cash but never adds money after overspending", async () => {
-  const service = createDemoPlanningService();
+test("MCP goal finishing releases unused cash but never adds money after overspending", async (t) => {
+  const { financeService, planningService: service } = await demoServices(t);
   const tools = registry("plan:write", service);
+  const downPayment = await goalNamed(service, "House down payment");
+  assert.ok(downPayment.cash_earmarked.amount_minor > 0);
   const beforeUnderused = await tools
     .get("get_safe_to_spend")
     .handler({});
   const finishedUnderused = await tools
     .get("finish_finance_goal")
     .handler({
-      goal_id: "goal_down_payment",
-      expected_version: 1,
+      goal_id: downPayment.id,
+      expected_version: downPayment.version,
       outcome: "completed",
       idempotency_key: "finish-down-payment-v1",
     });
@@ -167,30 +247,36 @@ test("MCP goal finishing releases unused cash but never adds money after overspe
     afterUnderused.structuredContent.data.safe_to_spend.amount,
     Math.round(
       (beforeUnderused.structuredContent.data.safe_to_spend.amount +
-        5_000) *
+        downPayment.cash_earmarked.amount_minor / 100) *
         100,
     ) / 100,
   );
 
+  const [hotel] = await postedTransactions(financeService, "Marriott");
   const created = await service.createFinanceGoal({
     name: "Over-plan vacation",
     purpose: "vacation",
     target_amount_minor: 10_000,
   });
+  const overPlanId = created.changed.after.id;
+  const hotelSpending = await service.getTransactionGoalSpending({
+    transaction_id: hotel.id,
+  });
   await service.spendFromFinanceGoal({
-    transaction_id: "txn_whole_foods",
-    goal_id: created.changed.goal.id,
+    transaction_id: hotel.id,
+    goal_id: overPlanId,
     source: "cash",
     amount_minor: 13_842,
-    expected_goal_version: 1,
-    expected_transaction_version: 0,
+    expected_goal_version: created.changed.after.version,
+    expected_transaction_version:
+      hotelSpending.data.goal_spend_version,
   });
   const goals = await tools.get("list_finance_goals").handler({
     status: "active",
     purpose: "vacation",
   });
   const overPlan = goals.structuredContent.data.goals.find(
-    (goal) => goal.id === created.changed.goal.id,
+    (goal) => goal.id === overPlanId,
   );
   assert.deepEqual(overPlan.warning_flags, [
     "over_target",
@@ -218,8 +304,8 @@ test("MCP goal finishing releases unused cash but never adds money after overspe
   const finishedOverspent = await tools
     .get("finish_finance_goal")
     .handler({
-      goal_id: created.changed.goal.id,
-      expected_version: 2,
+      goal_id: overPlanId,
+      expected_version: overPlan.version,
       outcome: "completed",
       idempotency_key: "finish-over-plan-vacation-v1",
     });
@@ -235,8 +321,7 @@ test("MCP goal finishing releases unused cash but never adds money after overspe
 });
 
 test("plan-write receipts stay bounded when the household has many goals", async () => {
-  const planningService = createDemoPlanningService();
-  planningService.createFinanceGoal = async () => ({
+  const createFinanceGoal = async () => ({
     title: "Goal created",
     changed: {
       before: null,
@@ -257,6 +342,14 @@ test("plan-write receipts stay bounded when the household has many goals", async
     })),
     audit_event_id: "audit-goal-new",
     data_as_of: "2026-07-27T18:48:00.000Z",
+  });
+  const planningService = withOverrides(demo.planningService, {
+    createFinanceGoal,
+    // Route the idempotent write to the stub rather than the database.
+    async executeIdempotentWrite(operation, input, actor) {
+      assert.equal(operation, "create_finance_goal");
+      return createFinanceGoal(input, actor);
+    },
   });
   const tools = registry("plan:write", planningService);
 
@@ -285,14 +378,26 @@ test("plan-write receipts stay bounded when the household has many goals", async
 
 test("planning reads emit the six version-compatible card kinds", async () => {
   const tools = registry("read");
+  const downPayment = await goalNamed(
+    demo.planningService,
+    "House down payment",
+  );
+  const [groceries] = await postedTransactions(
+    demo.financeService,
+    "Whole Foods Market",
+  );
+  const { data: budget } = await demo.planningService.getBudgetStatus({});
+  const { data: safeToSpend } =
+    await demo.planningService.getSafeToSpend({});
+  const today = workspaceDate(new Date(), "America/Los_Angeles");
   const cases = [
     ["get_safe_to_spend", {}, "safe_to_spend"],
     ["list_finance_goals", {}, "goals"],
-    ["get_finance_goal", { goal_id: "goal_down_payment" }, "goals"],
-    ["get_budget_status", { month_on: "2026-07-01" }, "budget"],
+    ["get_finance_goal", { goal_id: downPayment.id }, "goals"],
+    ["get_budget_status", { month_on: budget.month_on }, "budget"],
     [
       "get_transaction_goal_spending",
-      { transaction_id: "txn_whole_foods" },
+      { transaction_id: groceries.id },
       "goals",
     ],
     [
@@ -316,33 +421,32 @@ test("planning reads emit the six version-compatible card kinds", async () => {
       name,
     );
     if (kind === "safe_to_spend") {
+      const calculation = result.structuredContent.data.calculation;
+      assert.ok(calculation.expected_bill_occurrence_count > 0);
       assert.equal(
-        result.structuredContent.data.calculation
-          .expected_bill_occurrence_count,
-        5,
+        calculation.expected_bill_occurrence_count,
+        safeToSpend.expected_bill_occurrence_count,
       );
       assert.equal(
-        result.structuredContent.data.calculation
-          .expected_bill_matched_pending_count,
-        0,
+        calculation.expected_bill_matched_pending_count +
+          calculation.expected_bill_projected_count,
+        calculation.expected_bill_occurrence_count,
       );
       assert.equal(
-        result.structuredContent.data.calculation
-          .expected_bill_projected_count,
-        5,
+        calculation.expected_bill_projected_count,
+        safeToSpend.expected_bill_projected_count,
       );
       assert.equal(
-        result.structuredContent.data.calculation
-          .expected_bills_through_on,
-        "2026-08-26",
+        calculation.expected_bills_through_on,
+        addDays(today, 30),
       );
       assert.equal(
-        result.structuredContent.data.calculation
-          .excluded_expected_bill_count,
-        0,
+        calculation.excluded_expected_bill_count,
+        safeToSpend.excluded_expected_bill_count,
       );
     }
     if (kind === "budget") {
+      assert.ok(result.structuredContent.data.lines.length > 0);
       for (const line of result.structuredContent.data.lines) {
         assert.ok(Number.isInteger(line.version));
         assert.ok(line.version >= 0);
@@ -433,9 +537,7 @@ test("Safe to Spend cards accept production-shaped goal schedules", async () => 
 });
 
 test("Safe to Spend bounds contributing goal IDs without leaking contributor amounts", async () => {
-  const base = createDemoPlanningService();
-  const planningService = {
-    ...base,
+  const planningService = withOverrides(demo.planningService, {
     async getSafeToSpend() {
       return {
         data: {
@@ -456,7 +558,7 @@ test("Safe to Spend bounds contributing goal IDs without leaking contributor amo
         data_as_of: "2026-07-27T19:59:00.000Z",
       };
     },
-  };
+  });
   const result = await registry("read", planningService)
     .get("get_safe_to_spend")
     .handler({});
@@ -473,11 +575,12 @@ test("Safe to Spend bounds contributing goal IDs without leaking contributor amo
   assert.doesNotMatch(JSON.stringify(data), /cash_earmarked|brokerage/);
 });
 
-test("budget and split writes use exact versions and replay completed receipts", async () => {
-  const tools = registry("plan:write");
+test("budget and split writes use exact versions and replay completed receipts", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const tools = registry("plan:write", planningService);
   const budgetRead = await tools
     .get("get_budget_status")
-    .handler({ month_on: "2026-07-01" });
+    .handler({});
   const dining = budgetRead.structuredContent.data.lines.find(
     (line) => line.category === "Dining",
   );
@@ -507,13 +610,20 @@ test("budget and split writes use exact versions and replay completed receipts",
     });
   assert.equal(staleBudget.isError, true);
 
+  const [groceries] = await postedTransactions(
+    financeService,
+    "Whole Foods Market",
+  );
   const splitInput = {
-    transaction_id: "txn_whole_foods",
+    transaction_id: groceries.id,
     currency: "USD",
     expected_version: 0,
     lines: [
       { category: "Dining", amount: -40 },
-      { category: "Childcare", amount: -98.42 },
+      {
+        category: "Childcare",
+        amount: (groceries.amount.amount_minor + 4_000) / 100,
+      },
     ],
     idempotency_key: "split-family-dinner",
   };
@@ -554,18 +664,23 @@ test("budget and split writes use exact versions and replay completed receipts",
   assert.equal(staleSplit.isError, true);
 });
 
-test("MCP goal spending reads exact versions and reverses by opaque spend ID", async () => {
-  const tools = registry("plan:write");
+test("MCP goal spending reads exact versions and reverses by opaque spend ID", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const tools = registry("plan:write", planningService);
+  const [groceries] = await postedTransactions(
+    financeService,
+    "Whole Foods Market",
+  );
   const goals = await tools.get("list_finance_goals").handler({});
   const carGoal = goals.structuredContent.data.goals.find(
-    (goal) => goal.id === "goal_car_mods",
+    (goal) => goal.name === "Car modifications",
   );
   const before = await tools
     .get("get_transaction_goal_spending")
-    .handler({ transaction_id: "txn_whole_foods" });
+    .handler({ transaction_id: groceries.id });
 
   const spent = await tools.get("spend_from_finance_goal").handler({
-    transaction_id: "txn_whole_foods",
+    transaction_id: groceries.id,
     goal_id: carGoal.id,
     source: "cash",
     amount: 50,
@@ -586,7 +701,7 @@ test("MCP goal spending reads exact versions and reverses by opaque spend ID", a
   assert.match(goalSpend.id, /^goal_spend_/);
 
   const reversed = await tools.get("reverse_goal_spend").handler({
-    transaction_id: "txn_whole_foods",
+    transaction_id: groceries.id,
     goal_spend_id: goalSpend.id,
     expected_goal_version:
       spent.structuredContent.data.change.goals[0].version,
@@ -606,15 +721,16 @@ test("MCP goal spending reads exact versions and reverses by opaque spend ID", a
   );
 });
 
-test("demo goal reads hide archived goals unless explicitly requested", async () => {
-  const service = createDemoPlanningService();
+test("goal reads hide archived goals unless explicitly requested", async (t) => {
+  const { planningService: service } = await demoServices(t);
   const created = await service.createFinanceGoal({
     name: "Archived test goal",
     target_amount_minor: 10_000,
   });
+  const goalId = created.changed.after.id;
   await service.finishFinanceGoal({
-    goal_id: created.changed.goal.id,
-    expected_version: 1,
+    goal_id: goalId,
+    expected_version: created.changed.after.version,
   });
 
   const active = await service.listFinanceGoals();
@@ -622,14 +738,10 @@ test("demo goal reads hide archived goals unless explicitly requested", async ()
     status: "all",
   });
   assert.equal(
-    active.data.goals.some(
-      (goal) => goal.id === created.changed.goal.id,
-    ),
+    active.data.goals.some((goal) => goal.id === goalId),
     false,
   );
-  const archived = all.data.goals.find(
-    (goal) => goal.id === created.changed.goal.id,
-  );
+  const archived = all.data.goals.find((goal) => goal.id === goalId);
   assert.equal(archived.status, "archived");
   assert.equal(archived.archived, true);
   assert.equal(archived.cash_earmarked.amount_minor, 0);
@@ -637,13 +749,33 @@ test("demo goal reads hide archived goals unless explicitly requested", async ()
   assert.equal(archived.funded.amount_minor, 0);
 });
 
-test("MCP archived goal reads keep over-plan usage and purpose history", async () => {
-  const tools = registry("read");
+test("MCP archived goal reads keep over-plan usage and purpose history", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  // The seeded finished vacation spent nothing, so it is not evidence;
+  // finish three vacations that spent 0%, 20%, and 10% over plan.
+  const hotels = await postedTransactions(financeService, "Marriott", 3);
+  const evidence = [];
+  for (const [index, [name, spentMinor]] of [
+    ["Beach getaway", 30_000],
+    ["Family road trip", 36_000],
+    ["Ski weekend", 33_000],
+  ].entries()) {
+    evidence.push(
+      await completedGoal(planningService, {
+        name,
+        purpose: "vacation",
+        plannedMinor: 30_000,
+        spentMinor,
+        transactionId: hotels[index].id,
+      }),
+    );
+  }
+  const tools = registry("read", planningService);
   const result = await tools
     .get("list_finance_goals")
     .handler({ status: "all" });
   const vacation = result.structuredContent.data.goals.find(
-    (goal) => goal.id === "goal_summer_vacation",
+    (goal) => goal.name === "Ski weekend",
   );
 
   assert.equal(result.isError, undefined);
@@ -652,10 +784,10 @@ test("MCP archived goal reads keep over-plan usage and purpose history", async (
     .get("get_finance_goal")
     .handler({ goal_id: vacation.id });
   assert.equal(details.structuredContent.data.goal.archive_outcome, "completed");
-  assert.equal(details.structuredContent.data.goal.planned.amount, 3_000);
-  assert.equal(details.structuredContent.data.goal.actual.amount, 3_300);
+  assert.equal(details.structuredContent.data.goal.planned.amount, 300);
+  assert.equal(details.structuredContent.data.goal.actual.amount, 330);
   assert.equal(details.structuredContent.data.goal.plan_remaining.amount, 0);
-  assert.equal(details.structuredContent.data.goal.over_by.amount, 300);
+  assert.equal(details.structuredContent.data.goal.over_by.amount, 30);
   assert.equal(details.structuredContent.data.goal.used_percentage, 110);
   assert.deepEqual(details.structuredContent.data.history_insights, [
     {
@@ -664,11 +796,9 @@ test("MCP archived goal reads keep over-plan usage and purpose history", async (
       completed_goal_count: 3,
       median_actual_variance_percentage: 10,
       evidence_goal_ids_truncated: false,
-      evidence_goal_ids: [
-        "goal_beach_getaway",
-        "goal_family_road_trip",
-        "goal_summer_vacation",
-      ],
+      evidence_goal_ids: evidence.toSorted((left, right) =>
+        left.localeCompare(right),
+      ),
     },
   ]);
   assert.equal(
@@ -778,16 +908,20 @@ test("MCP goal-history cursors keep large archives below the envelope cap", asyn
   );
 });
 
-test("demo standing budgets carry forward and failed releases do not mutate goals", async () => {
-  const service = createDemoPlanningService();
+test("standing budgets carry forward and failed releases do not mutate goals", async (t) => {
+  const { planningService: service } = await demoServices(t);
+  const { data: current } = await service.getBudgetStatus({});
+  const dining = current.lines.find((line) => line.category === "Dining");
 
   await service.setCategoryBudget({
     category: "Dining",
     amount_minor: 61_000,
-    expected_version: 1,
+    expected_version: dining.version,
   });
+  const nextMonth = new Date(`${current.month_on}T12:00:00Z`);
+  nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
   const future = await service.getBudgetStatus({
-    month_on: "2026-08-01",
+    month_on: nextMonth.toISOString().slice(0, 10),
   });
   assert.equal(future.data.source, "standing");
   assert.equal(
@@ -796,20 +930,19 @@ test("demo standing budgets carry forward and failed releases do not mutate goal
     61_000,
   );
 
+  const before = await goalNamed(service, "House down payment");
   await assert.rejects(
     service.allocateFinanceGoal({
-      goal_id: "goal_down_payment",
-      expected_version: 1,
+      goal_id: before.id,
+      expected_version: before.version,
       source: "cash",
       direction: "release",
-      amount_minor: 600_000,
+      amount_minor: before.cash_earmarked.amount_minor + 100_000,
     }),
     /release exceeds/i,
   );
-  const goals = await service.listFinanceGoals();
-  const downPayment = goals.data.goals.find(
-    (goal) => goal.id === "goal_down_payment",
-  );
-  assert.equal(downPayment.cash_earmarked.amount_minor, 500_000);
-  assert.equal(downPayment.version, 1);
+  const after = await goalNamed(service, "House down payment");
+  assert.ok(before.cash_earmarked.amount_minor > 0);
+  assert.deepEqual(after.cash_earmarked, before.cash_earmarked);
+  assert.equal(after.version, before.version);
 });

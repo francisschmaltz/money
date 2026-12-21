@@ -192,6 +192,9 @@ test("authenticated MapKit endpoint returns a no-store token response", async ()
   assert.equal(calls, 1);
 });
 
+// Answers the readiness probe, so these tests isolate maps and cache state.
+const readyPool = { query: async () => ({ rows: [{ ok: 1 }] }) };
+
 test("MapKit endpoint contains signer failures and leaves app readiness alone", async () => {
   const config = loadConfig({
     NODE_ENV: "test",
@@ -199,7 +202,7 @@ test("MapKit endpoint contains signer failures and leaves app readiness alone", 
     DEMO_MODE: "true",
     PUBLIC_BASE_URL: "http://money.test",
   });
-  const app = createApp({ config });
+  const app = createApp({ config, pool: readyPool });
 
   await request(app).get("/health/ready").expect(200, {
     status: "ready",
@@ -227,7 +230,8 @@ test("Redis cache state is visible but never gates readiness", async () => {
   for (const cache of ["disabled", "warming", "ready", "degraded"]) {
     const app = createApp({
       config,
-      readModelService: {
+      pool: readyPool,
+      readCache: {
         status() {
           return cache;
         },

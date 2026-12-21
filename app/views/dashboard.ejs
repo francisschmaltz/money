@@ -116,7 +116,7 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "View accounts",
       actionHref: "/accounts",
@@ -239,7 +239,6 @@
       <section class="section-block" aria-labelledby="dashboard-goals-heading">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">Shared household</p>
             <h2 id="dashboard-goals-heading">Goals</h2>
           </div>
           <a class="button button--secondary" href="/plan#goals">View all goals</a>
@@ -267,7 +266,7 @@
               </p>
               <small>
                 <% if (goal.target_on) { %>
-                  Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= goal.target_on %></time>
+                  Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= formatDate(goal.target_on) %></time>
                 <% } else { %>
                   No target date
                 <% } %>
@@ -281,7 +280,6 @@
     <section class="section-block" aria-labelledby="insight-heading">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Latest checks</p>
           <h2 id="insight-heading">Insights</h2>
         </div>
         <a class="button button--secondary" href="/insights">View all insights</a>
@@ -309,8 +307,7 @@
     <section class="card spending-card" aria-labelledby="spending-heading">
       <div class="card-heading">
         <div>
-          <p class="card-kicker">This month</p>
-          <h2 id="spending-heading">Spend by category</h2>
+          <h2 id="spending-heading">Spending this month</h2>
         </div>
         <div class="card-total">
           <strong><%= formatMoney(overview.spending) %></strong>
@@ -358,7 +355,6 @@
     <section class="card list-card" aria-labelledby="recent-heading">
       <div class="card-heading">
         <div>
-          <p class="card-kicker">Latest activity across all accounts</p>
           <h2 id="recent-heading">Recent transactions</h2>
         </div>
         <a class="quiet-link" href="/transactions">View all <i class="ph ph-arrow-right"></i></a>

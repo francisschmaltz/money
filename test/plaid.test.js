@@ -1023,22 +1023,25 @@ test("a later sync failure retains an empty holdings coverage warning", async ()
   assert.deepEqual(finished.stats.optional_product_warnings, [warning]);
 });
 
-test("sync fences read models before its first write and publishes after success", async () => {
-  const { service, events } = readModelFenceSyncHarness();
+test("sync announces its start and its finish inside their transactions", async () => {
+  const { service, events } = plaidSyncHarness();
 
   await service.syncItem("local-item", { enqueueDerived: false });
 
-  const markIndex = events.indexOf("mark:shared:local-item:1");
-  assert.ok(markIndex > events.indexOf("tx:start:1"));
-  assert.ok(markIndex < events.indexOf("run:start:1"));
-  assert.ok(markIndex < events.indexOf("item:syncing:1"));
-  assert.ok(markIndex < events.indexOf("provider:accounts:none"));
-  assert.ok(markIndex < events.indexOf("accounts:upsert:none"));
+  const startIndex = events.indexOf(
+    "publish:shared:local-item:plaid.sync-started:1",
+  );
+  assert.ok(startIndex > events.indexOf("item:syncing:1"));
+  assert.ok(startIndex < events.indexOf("tx:commit:1"));
+  assert.ok(startIndex < events.indexOf("provider:accounts:none"));
   assert.equal(events[0], "lock:acquire:local-item");
   assert.equal(events.at(-1), "lock:release:local-item");
   assert.deepEqual(
     events.filter((event) => event.startsWith("publish:")),
-    ["publish:shared:local-item:plaid.sync-finished:2"],
+    [
+      "publish:shared:local-item:plaid.sync-started:1",
+      "publish:shared:local-item:plaid.sync-finished:2",
+    ],
   );
   assert.ok(
     events.indexOf("run:finish:succeeded:2") <
@@ -1056,7 +1059,7 @@ test("sync fences read models before its first write and publishes after success
 
 test("a partially applied sync publishes its failure boundary", async () => {
   const syncError = new Error("transaction page failed");
-  const { service, events } = readModelFenceSyncHarness({ syncError });
+  const { service, events } = plaidSyncHarness({ syncError });
 
   await assert.rejects(
     service.syncItem("local-item", { enqueueDerived: false }),
@@ -1065,12 +1068,11 @@ test("a partially applied sync publishes its failure boundary", async () => {
 
   assert.ok(events.includes("accounts:upsert:none"));
   assert.deepEqual(
-    events.filter((event) => event.startsWith("mark:")),
-    ["mark:shared:local-item:1"],
-  );
-  assert.deepEqual(
     events.filter((event) => event.startsWith("publish:")),
-    ["publish:shared:local-item:plaid.sync-partial-failure:2"],
+    [
+      "publish:shared:local-item:plaid.sync-started:1",
+      "publish:shared:local-item:plaid.sync-partial-failure:2",
+    ],
   );
   assert.ok(
     events.indexOf("run:finish:failed:2") <
@@ -1089,7 +1091,7 @@ test("a partially applied sync publishes its failure boundary", async () => {
 test("internal sync failures record their stage and emit safe diagnostics", async () => {
   const syncError = new Error("transaction page failed");
   const logs = [];
-  const { service, finishedRuns, itemStates } = readModelFenceSyncHarness({
+  const { service, finishedRuns, itemStates } = plaidSyncHarness({
     syncError,
     logger: (...entries) => logs.push(entries),
   });
@@ -1129,7 +1131,7 @@ test("internal sync failures record their stage and emit safe diagnostics", asyn
   ]);
 });
 
-test("missing Plaid Items and credentials do not touch the read-model fence", async () => {
+test("missing Plaid Items and credentials publish nothing", async () => {
   for (const scenario of [
     {
       options: { item: null },
@@ -1140,7 +1142,7 @@ test("missing Plaid Items and credentials do not touch the read-model fence", as
       message: "credential not found",
     },
   ]) {
-    const { service, events } = readModelFenceSyncHarness(
+    const { service, events } = plaidSyncHarness(
       scenario.options,
     );
 
@@ -1151,7 +1153,6 @@ test("missing Plaid Items and credentials do not touch the read-model fence", as
     assert.equal(
       events.some(
         (event) =>
-          event.startsWith("mark:") ||
           event.startsWith("publish:") ||
           event.startsWith("tx:start:"),
       ),
@@ -1533,7 +1534,7 @@ function liabilitySyncHarness({ account, getLiabilities }) {
   return { service, states };
 }
 
-function readModelFenceSyncHarness({
+function plaidSyncHarness({
   item = {
     id: "local-item",
     workspace_id: "shared",
@@ -1651,12 +1652,6 @@ function readModelFenceSyncHarness({
     },
     now: () => new Date("2026-08-01T12:00:00Z"),
     logger,
-    async markReadModelSourceUnstable(client, workspaceId, itemId) {
-      assert.equal(client, currentClient);
-      events.push(
-        `mark:${workspaceId}:${itemId}:${client.number}`,
-      );
-    },
     async publishReadModelBoundary(
       client,
       workspaceId,

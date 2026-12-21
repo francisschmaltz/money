@@ -2,14 +2,36 @@ import { expect, test } from "@playwright/test";
 
 test.use({ timezoneId: "America/Los_Angeles" });
 
+// Transaction ids come from the seeded ledger, so read them from the page.
+async function transactionIdFor(page, query, rowText) {
+  await page.goto(`/transactions?q=${encodeURIComponent(query)}`);
+  const href = await page
+    .locator(".transaction-row")
+    .filter({ hasText: rowText })
+    .first()
+    .getAttribute("href");
+  return new URL(href, page.url()).searchParams.get("transaction");
+}
+
+// The newest Whole Foods Market purchase, which the demo seed annotates.
+function wholeFoodsTransactionId(page) {
+  return transactionIdFor(
+    page,
+    "Whole Foods",
+    "Dinner supplies for the family visit",
+  );
+}
+
 test("transaction details open in place and restore URL state through history", async ({
   page,
 }) => {
-  await page.goto("/transactions?period=90&sort=merchant");
+  const wholeFoods = await wholeFoodsTransactionId(page);
+  // The search keeps the row on the first page of the merchant-sorted ledger.
+  await page.goto("/transactions?period=90&sort=merchant&q=Whole%20Foods");
 
   const initialUrl = page.url();
   const trigger = page.locator(
-    '.transaction-row[href*="transaction=txn_whole_foods"]',
+    `.transaction-row[href*="transaction=${wholeFoods}"]`,
   );
   const destination = new URL(
     await trigger.getAttribute("href"),
@@ -36,6 +58,7 @@ test("transaction details open in place and restore URL state through history", 
   await expect(dialog).toHaveJSProperty("open", true);
   expect(new URL(page.url()).searchParams.get("period")).toBe("90");
   expect(new URL(page.url()).searchParams.get("sort")).toBe("merchant");
+  expect(new URL(page.url()).searchParams.get("q")).toBe("Whole Foods");
   expect(
     await page.evaluate(() => window.__transactionModalDocument),
   ).toBe("same-document");
@@ -73,8 +96,9 @@ test("transaction details open in place and restore URL state through history", 
 test("transaction detail deep links still open natively and close in place", async ({
   page,
 }) => {
+  const wholeFoods = await wholeFoodsTransactionId(page);
   await page.goto(
-    "/transactions?period=90&sort=merchant&transaction=txn_whole_foods",
+    `/transactions?period=90&sort=merchant&transaction=${wholeFoods}`,
   );
 
   const directUrl = new URL(page.url());
@@ -114,39 +138,90 @@ test("transaction detail deep links still open natively and close in place", asy
   expect(documentNavigations).toEqual([]);
 });
 
-test("transaction times use the browser timezone without fake precision", async ({
+test("date-only transactions render without fake precision", async ({
+  page,
+}) => {
+  const appleServices = await transactionIdFor(
+    page,
+    "Apple Services",
+    "Apple Services",
+  );
+  await page.goto("/transactions");
+
+  const dateOnly = page
+    .locator(`.transaction-row[href*="transaction=${appleServices}"] time`)
+    .first();
+  await expect(dateOnly).toHaveText("Jul 24, 2026");
+  await expect(dateOnly).toHaveAttribute("datetime", "2026-07-24");
+  await expect(dateOnly).not.toHaveAttribute("data-local-date-time", /.+/);
+  // The date-sorted ledger moves the date into a header for the day.
+  await expect(dateOnly).toBeHidden();
+  await expect(
+    page
+      .locator(".transaction-day-group", {
+        has: page.locator(`.transaction-row[href*="transaction=${appleServices}"]`),
+      })
+      .locator(".transaction-day"),
+  ).toHaveText("Fri, Jul 24, 2026");
+  const rowDates = await page
+    .locator(".transaction-row time:not([data-local-date-time])")
+    .allTextContents();
+  expect(rowDates.length).toBeGreaterThan(0);
+  for (const text of rowDates) {
+    expect(text.trim()).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+  }
+
+  await page.goto("/transactions?sort=merchant");
+  await expect(page.locator(".transaction-row").first()).toBeVisible();
+  await expect(page.locator(".transaction-day")).toHaveCount(0);
+
+  await page.goto(`/transactions?transaction=${appleServices}`);
+  const detailDate = page.locator(".selected-detail time").first();
+  await expect(detailDate).toHaveText("Jul 24, 2026");
+  await expect(detailDate).not.toHaveAttribute("data-local-date-time", /.+/);
+});
+
+// The demo seed stores posted dates only (no authorized_at or posted_at
+// timestamps), so no row exercises the browser-timezone path. Re-enable
+// once the seed carries a transaction timestamp.
+test.fixme("precise transaction times use the browser timezone", async ({
   page,
 }) => {
   await page.goto("/transactions");
 
   const precise = page
-    .locator('.transaction-row[href*="transaction=txn_whole_foods"] time')
+    .locator(".transaction-row time[data-local-date-time]")
     .first();
-  await expect(precise).toHaveText("Jul 25, 2026, 1:34 PM");
-  await expect(precise).toHaveAttribute(
-    "datetime",
-    "2026-07-25T20:34:00.000Z",
-  );
-  await expect(precise).not.toContainText(/GMT|:\d{2}:\d{2}/);
-
-  const dateOnly = page
-    .locator('.transaction-row[href*="transaction=txn_apple_services"] time')
-    .first();
-  await expect(dateOnly).toHaveText("Jul 24, 2026");
-  await expect(dateOnly).toHaveAttribute("datetime", "2026-07-24");
-  await expect(dateOnly).not.toHaveAttribute("data-local-date-time", /.+/);
-
-  await page.goto("/transactions?transaction=txn_whole_foods");
-  await expect(
-    page.locator(".selected-detail time[data-local-date-time]"),
-  ).toHaveText("Jul 25, 2026, 1:34 PM");
-
-  await page.goto("/");
+  const instant = await precise.getAttribute("datetime");
+  const local = (options) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      ...options,
+    }).format(new Date(instant));
+  const expected = local({
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  // In the ledger the row shows the local time under its local day.
+  await expect(precise).toHaveText(local({ hour: "numeric", minute: "2-digit" }));
   await expect(
     page
-      .locator('.transaction-row[href*="transaction=txn_whole_foods"] time')
-      .first(),
-  ).toHaveText("Jul 25, 2026, 1:34 PM");
+      .locator(".transaction-day-group", { has: precise })
+      .locator(".transaction-day"),
+  ).toHaveText(
+    local({ weekday: "short", month: "short", day: "numeric", year: "numeric" }),
+  );
+
+  const href = await precise
+    .locator("xpath=ancestor::a[contains(@class, 'transaction-row')]")
+    .getAttribute("href");
+  await page.goto(href);
+  await expect(
+    page.locator(".selected-detail time[data-local-date-time]").first(),
+  ).toHaveText(expected);
 });
 
 test("bulk selection checkboxes share one centerline", async ({ page }) => {
@@ -162,9 +237,11 @@ test("bulk selection checkboxes share one centerline", async ({ page }) => {
     await startSelection.focus();
     await page.keyboard.press("Enter");
     await expect(
-      page.locator(
-        '[data-bulk-transaction-row][data-transaction-status="pending"] [data-bulk-transaction-select]',
-      ),
+      page
+        .locator(
+          '[data-bulk-transaction-row][data-transaction-status="pending"] [data-bulk-transaction-select]',
+        )
+        .first(),
     ).toBeEnabled();
 
     const alignment = await page.evaluate(() => {
@@ -341,16 +418,26 @@ test("transaction timelines and sort choices change the ledger", async ({
     ),
   );
 
-  await page.goto("/transactions?period=90&sort=cost");
+  // Costs run largest first; money in follows, newest first.
+  await page.goto("/transactions?period=month&sort=cost");
   await expect(
     page.locator(".transaction-row__main strong").first(),
-  ).toHaveText("Wells Fargo Auto");
+  ).toHaveText("Parkside Residences");
   await expect(
     page.locator(".transaction-row__main strong").last(),
-  ).toHaveText(/Acme Payroll|Seacomm Transfer/);
+  ).toHaveText("Acme Payroll");
 
   await page.goto("/transactions?period=last-year&sort=date");
   await expect(page.getByLabel("Timeline")).toHaveValue("last-year");
+  const lastYearDates = await page
+    .locator(".transaction-row time")
+    .evaluateAll((times) => times.map((time) => time.dateTime));
+  expect(lastYearDates.length).toBeGreaterThan(0);
+  expect(lastYearDates.every((date) => date.startsWith("2025-"))).toBe(true);
+
+  await page.goto(
+    "/transactions?period=last-year&sort=date&q=No%20such%20merchant",
+  );
   await expect(page.locator(".transaction-row")).toHaveCount(0);
   await expect(
     page.getByText("No transactions match these filters."),
@@ -375,7 +462,8 @@ test("one transaction can change category without creating a rule", async ({
       });
     },
   );
-  await page.goto("/transactions?transaction=txn_whole_foods");
+  const wholeFoods = await wholeFoodsTransactionId(page);
+  await page.goto(`/transactions?transaction=${wholeFoods}`);
 
   const form = page.locator("[data-transaction-category-form]");
   await expect(form).toBeVisible();
@@ -393,7 +481,7 @@ test("one transaction can change category without creating a rule", async ({
   ]);
 
   expect(write).toEqual({
-    transaction_ids: ["txn_whole_foods"],
+    transaction_ids: [wholeFoods],
     changes: { category_primary: "Dining" },
   });
 });
@@ -414,7 +502,8 @@ test("a posted transaction can move to an exact adjacent Plan month on mobile", 
       });
     },
   );
-  await page.goto("/transactions?transaction=txn_whole_foods");
+  const wholeFoods = await wholeFoodsTransactionId(page);
+  await page.goto(`/transactions?transaction=${wholeFoods}`);
 
   await page.locator("details.transaction-organize > summary").click();
   const form = page.locator("[data-transaction-organize-form]");
@@ -429,7 +518,7 @@ test("a posted transaction can move to an exact adjacent Plan month on mobile", 
   await expect(form.getByRole("status")).toHaveText("Changes saved");
 
   expect(write).toEqual({
-    transaction_ids: ["txn_whole_foods"],
+    transaction_ids: [wholeFoods],
     changes: { budget_month_offset: -1 },
   });
   const geometry = await form.evaluate((element) => ({
@@ -455,7 +544,8 @@ test("pending charges expose durable edits, roles, recurrence, and splits on mob
       });
     },
   );
-  await page.goto("/transactions?transaction=txn_con_edison");
+  const conEdison = await transactionIdFor(page, "Con Edison", "Pending");
+  await page.goto(`/transactions?transaction=${conEdison}`);
 
   const body = page.locator(
     ".entity-detail-dialog__body--transaction",
@@ -481,7 +571,7 @@ test("pending charges expose durable edits, roles, recurrence, and splits on mob
   await expect(form.getByRole("status")).toHaveText("Changes saved");
 
   expect(write).toEqual({
-    transaction_ids: ["txn_con_edison"],
+    transaction_ids: [conEdison],
     changes: { cash_flow_role: "obligation" },
   });
   const geometry = await body.evaluate((element) => ({
@@ -531,16 +621,17 @@ test("bulk Plan month changes stay relative to each selected posted month", asyn
 test("dynamically loaded transaction notes save and use the full modal width", async ({
   page,
 }) => {
+  const wholeFoods = await wholeFoodsTransactionId(page);
   let write;
   await page.route(
-    "**/api/v1/transactions/txn_whole_foods/note",
+    `**/api/v1/transactions/${wholeFoods}/note`,
     async (route) => {
       write = route.request().postDataJSON();
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          transaction_id: "txn_whole_foods",
+          transaction_id: wholeFoods,
           note: "Dinner with Sam",
           note_version: 2,
         }),
@@ -549,7 +640,7 @@ test("dynamically loaded transaction notes save and use the full modal width", a
   );
   await page.goto("/transactions");
   await page
-    .locator('.transaction-row[href*="transaction=txn_whole_foods"]')
+    .locator(`.transaction-row[href*="transaction=${wholeFoods}"]`)
     .click();
 
   const dialog = page.locator(".entity-detail-dialog--transaction");
@@ -582,8 +673,11 @@ test("dynamically loaded transaction notes save and use the full modal width", a
 test("transaction details keep custom controls compact and ahead of provider data", async ({
   page,
 }) => {
+  // The demo seed has no merchant locations, so the map section (and its
+  // 160px/140px sizing) is not rendered here.
+  const wholeFoods = await wholeFoodsTransactionId(page);
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.goto("/transactions?transaction=txn_whole_foods");
+  await page.goto(`/transactions?transaction=${wholeFoods}`);
   const desktopSizing = await page
     .locator(".entity-detail-dialog__body--transaction")
     .evaluate((element) => ({
@@ -591,17 +685,13 @@ test("transaction details keep custom controls compact and ahead of provider dat
       categoryButtonWidth: element
         .querySelector("[data-transaction-category-form] button")
         ?.getBoundingClientRect().width,
-      mapHeight: getComputedStyle(
-        element.querySelector("[data-mapkit-map]"),
-      ).height,
     }));
   expect(desktopSizing.categoryButtonWidth).toBeLessThan(
     desktopSizing.width * 0.6,
   );
-  expect(desktopSizing.mapHeight).toBe("160px");
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/transactions?transaction=txn_whole_foods");
+  await page.goto(`/transactions?transaction=${wholeFoods}`);
 
   const body = page.locator(".entity-detail-dialog__body--transaction");
   const note = body.locator("details.transaction-note-editor");
@@ -616,7 +706,6 @@ test("transaction details keep custom controls compact and ahead of provider dat
   await expect(organize).not.toHaveAttribute("open", "");
   await expect(recurring).not.toHaveAttribute("open", "");
   await expect(provider).toBeVisible();
-  await expect(body.locator("[data-transaction-location]")).toBeVisible();
 
   const ordered = await body.evaluate((element) => {
     const selectors = [
@@ -624,7 +713,6 @@ test("transaction details keep custom controls compact and ahead of provider dat
       ".transaction-note-editor",
       ".transaction-organize",
       ".transaction-recurring-pattern",
-      ".transaction-location",
       ".transaction-provider-details",
     ];
     return selectors.map((selector) =>
@@ -647,14 +735,10 @@ test("transaction details keep custom controls compact and ahead of provider dat
       width,
       buttonWidths,
       overflow: element.scrollWidth - element.clientWidth,
-      mapHeight: getComputedStyle(
-        element.querySelector("[data-mapkit-map]"),
-      ).height,
     };
   });
   expect(sizing.overflow).toBeLessThanOrEqual(1);
   expect(sizing.buttonWidths.every((width) => width < sizing.width * 0.6)).toBe(
     true,
   );
-  expect(sizing.mapHeight).toBe("140px");
 });

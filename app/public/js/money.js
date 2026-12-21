@@ -1,5 +1,149 @@
 (() => {
   const escapeText = (value) => String(value ?? "");
+
+  // Every JSON API call goes through here: it sends the CSRF token, encodes
+  // an object body, and turns a non-OK response into an Error that carries
+  // the server's message, status, and payload. A string body and a custom
+  // Content-Type pass through unchanged.
+  async function api(
+    url,
+    { method = "GET", body, headers = {}, signal } = {},
+  ) {
+    const hasBody = body !== undefined;
+    const response = await fetch(url, {
+      method,
+      headers: {
+        Accept: "application/json",
+        "X-CSRF-Token":
+          document.querySelector('meta[name="csrf-token"]')?.content || "",
+        ...(hasBody ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      ...(hasBody
+        ? { body: typeof body === "string" ? body : JSON.stringify(body) }
+        : {}),
+      ...(signal ? { signal } : {}),
+    });
+    const payload = await response.json().catch(() => ({}));
+    // An abort while the body was still arriving is still an abort.
+    signal?.throwIfAborted();
+    if (!response.ok) {
+      const error = new Error(
+        payload?.message || `Request failed (${response.status})`,
+      );
+      error.status = response.status;
+      error.payload = payload;
+      throw error;
+    }
+    return payload;
+  }
+
+  let askConfirmation = null;
+
+  // A styled stand-in for the native confirm prompt. One <dialog> is built on
+  // first use and reused; it borrows the Settings "Clear insights" dialog
+  // classes so every confirmation looks the same. Resolves true only on the
+  // confirm button; Cancel, Escape, and a backdrop click resolve false.
+  function confirmAction({
+    title,
+    message,
+    confirmLabel = "Confirm",
+    destructive = false,
+  }) {
+    askConfirmation ??= createConfirmDialog();
+    return askConfirmation({ title, message, confirmLabel, destructive });
+  }
+
+  function createConfirmDialog() {
+    const dialog = document.createElement("dialog");
+    dialog.className = "insight-confirm-dialog";
+    dialog.dataset.confirmDialog = "";
+    dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+    dialog.setAttribute("aria-describedby", "confirm-dialog-message");
+
+    const body = document.createElement("div");
+    body.className = "insight-confirm-dialog__body";
+    const icon = document.createElement("span");
+    icon.className = "insight-confirm-dialog__icon";
+    icon.setAttribute("aria-hidden", "true");
+    const glyph = document.createElement("i");
+    glyph.className = "ph ph-trash";
+    icon.append(glyph);
+    const copy = document.createElement("div");
+    const heading = document.createElement("h3");
+    heading.id = "confirm-dialog-title";
+    const text = document.createElement("p");
+    text.id = "confirm-dialog-message";
+    copy.append(heading, text);
+    body.append(copy);
+
+    const actions = document.createElement("div");
+    actions.className = "insight-confirm-dialog__actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "button button--secondary";
+    cancel.textContent = "Cancel";
+    const accept = document.createElement("button");
+    accept.type = "button";
+    actions.append(cancel, accept);
+    dialog.append(body, actions);
+    document.body.append(dialog);
+
+    let settle = null;
+    let opener = null;
+    const finish = (confirmed) => {
+      const resolve = settle;
+      const returnFocus = opener;
+      settle = null;
+      opener = null;
+      if (dialog.open) dialog.close();
+      if (!resolve) return;
+      if (returnFocus?.isConnected) returnFocus.focus();
+      resolve(confirmed);
+    };
+
+    cancel.addEventListener("click", () => finish(false));
+    accept.addEventListener("click", () => finish(true));
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    // Like the native prompt, keep Escape from reaching page shortcuts.
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") event.stopPropagation();
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    // The close event is queued, so it can arrive after a reopen.
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) finish(false);
+    });
+
+    return ({ title, message, confirmLabel, destructive }) => {
+      finish(false);
+      opener =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      heading.textContent = title;
+      text.textContent = message;
+      accept.textContent = confirmLabel;
+      accept.className = destructive
+        ? "button button--dark button--danger"
+        : "button button--dark";
+      // The icon's red disc marks danger, so only destructive asks show it.
+      if (destructive) body.prepend(icon);
+      else icon.remove();
+      const result = new Promise((resolve) => {
+        settle = resolve;
+      });
+      dialog.showModal();
+      (destructive ? cancel : accept).focus();
+      return result;
+    };
+  }
+
   const searchEntityTypes = new Set([
     "transaction",
     "account",
@@ -270,6 +414,10 @@
       hour: "numeric",
       minute: "2-digit",
     });
+    const fullFormatter = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "full",
+      timeStyle: "short",
+    });
     root.querySelectorAll("[data-local-date-time]").forEach((element) => {
       const date = new Date(element.dataset.localDateTime);
       if (!Number.isFinite(date.getTime())) return;
@@ -279,7 +427,7 @@
           : exactFormatter;
       element.textContent =
         `${element.dataset.localDateTimePrefix || ""}${formatter.format(date)}`;
-      element.title = `Stored as ${date.toISOString()}`;
+      element.title = fullFormatter.format(date);
     });
   }
 
@@ -567,12 +715,9 @@
         if (entityType?.value) {
           parameters.set("entity_type", entityType.value);
         }
-        const response = await fetch(`/api/search?${parameters}`, {
+        const payload = await api(`/api/search?${parameters}`, {
           signal: controller.signal,
-          headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error(`Search failed with ${response.status}`);
-        const payload = await response.json();
         renderGroups(payload.groups);
       } catch (error) {
         if (error.name !== "AbortError") {
@@ -832,12 +977,9 @@
         parameters.set("entity_type", state.entityType);
       }
       try {
-        const response = await fetch(`/api/search?${parameters}`, {
+        const payload = await api(`/api/search?${parameters}`, {
           signal: controller.signal,
-          headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error(`Search failed with ${response.status}`);
-        const payload = await response.json();
         if (
           requestGeneration !== generation ||
           stateKey(stateFromLocation()) !== stateKey(state)
@@ -956,22 +1098,13 @@
           const status = form.querySelector("[data-save-status]");
           const button = form.querySelector('button[type="submit"]');
           const type = new FormData(form).get("type");
-          const csrfToken =
-            document.querySelector('meta[name="csrf-token"]')?.content ||
-            "";
           button.disabled = true;
           if (status) status.textContent = "Saving…";
           try {
-            const response = await fetch(form.dataset.endpoint, {
+            await api(form.dataset.endpoint, {
               method: "PUT",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
-                "X-CSRF-Token": csrfToken,
-              },
-              body: JSON.stringify({ type }),
+              body: { type },
             });
-            if (!response.ok) throw new Error("Classification failed");
             if (status) status.textContent = "Saved";
             window.setTimeout(() => window.location.reload(), 300);
           } catch {
@@ -1170,7 +1303,6 @@
   }
 
   function settingsForms() {
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
     const wealthGroupLabels = {
       cash: "Cash account",
       taxable_investment: "Personal brokerage",
@@ -1180,32 +1312,6 @@
       other_asset: "Other asset",
       other_liability: "Other liability",
       excluded: "Excluded",
-    };
-
-    const requestJson = async (
-      url,
-      { method = "POST", body, signal } = {},
-    ) => {
-      const response = await fetch(url, {
-        method,
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        ...(signal ? { signal } : {}),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const error = new Error(
-          payload.message || `Save failed with ${response.status}`,
-        );
-        error.status = response.status;
-        error.payload = payload;
-        throw error;
-      }
-      return payload;
     };
 
     const insightAdminStatus = document.querySelector(
@@ -1281,7 +1387,7 @@
           : "Pausing insights…";
       }
       try {
-        await requestJson("/api/v1/settings/insights/status", {
+        await api("/api/v1/settings/insights/status", {
           method: "PUT",
           body: { enabled },
         });
@@ -1311,9 +1417,9 @@
         insightAdminStatus.textContent = "Queueing insight run…";
       }
       try {
-        const result = await requestJson(
-          "/api/v1/settings/insights/run",
-        );
+        const result = await api("/api/v1/settings/insights/run", {
+          method: "POST",
+        });
         if (insightAdminStatus) {
           insightAdminStatus.textContent =
             result.already_in_progress
@@ -1333,7 +1439,17 @@
 
     clearInsights?.addEventListener("click", async () => {
       const warning = clearInsights.dataset.confirmMessage;
-      if (warning && !window.confirm(warning)) return;
+      if (
+        warning &&
+        !(await confirmAction({
+          title: "Clear all generated insights?",
+          message: warning,
+          confirmLabel: "Clear insights",
+          destructive: true,
+        }))
+      ) {
+        return;
+      }
       clearInsightsBusy = true;
       clearInsights.disabled = true;
       clearInsightsDialogClose.forEach((button) => {
@@ -1346,7 +1462,7 @@
         clearInsightsDialogStatus.textContent = "Clearing insights…";
       }
       try {
-        await requestJson("/api/v1/settings/insights", {
+        await api("/api/v1/settings/insights", {
           method: "DELETE",
         });
         if (insightAdminStatus) {
@@ -1849,9 +1965,10 @@
           previewStatus.textContent = "Refreshing preview…";
         }
         try {
-          const result = await requestJson(
+          const result = await api(
             "/api/v1/settings/insights/llm/preview",
             {
+              method: "POST",
               body: {
                 family: familySelect?.value || "weekly",
                 settings: draftSettings(),
@@ -1982,9 +2099,10 @@
           actionStatus.textContent = "Testing draft…";
         }
         try {
-          const result = await requestJson(
+          const result = await api(
             "/api/v1/settings/insights/llm/test",
             {
+              method: "POST",
               body: {
                 family: familySelect?.value || "weekly",
                 settings: draftSettings(),
@@ -2101,7 +2219,7 @@
           actionStatus.textContent = "Saving guidance…";
         }
         try {
-          const result = await requestJson(
+          const result = await api(
             "/api/v1/settings/insights/llm",
             {
               method: "PUT",
@@ -2160,19 +2278,11 @@
       schedulePreview({ immediate: true });
     }
 
-    const saveRule = async (ruleId, settings) => {
-      const response = await fetch(`/api/v1/settings/insight-rules/${encodeURIComponent(ruleId)}`, {
+    const saveRule = (ruleId, settings) =>
+      api(`/api/v1/settings/insight-rules/${encodeURIComponent(ruleId)}`, {
         method: "PUT",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify({ settings }),
+        body: { settings },
       });
-      if (!response.ok) throw new Error(`Rule save failed with ${response.status}`);
-      return response.json();
-    };
 
     document.querySelectorAll("[data-save-form]").forEach((form) => {
       form.addEventListener("submit", async (event) => {
@@ -2215,7 +2325,8 @@
         submit?.setAttribute("disabled", "");
         if (status) status.textContent = "Creating…";
         try {
-          await requestJson("/api/v1/categories", {
+          await api("/api/v1/categories", {
+            method: "POST",
             body: {
               name: values.get("name"),
               classification: values.get("classification"),
@@ -2315,7 +2426,7 @@
       try {
         for (const change of changes) {
           const row = change.form.closest("[data-category-row]");
-          const response = await requestJson(change.form.dataset.endpoint, {
+          const response = await api(change.form.dataset.endpoint, {
             method: "PATCH",
             body: {
               name: change.name,
@@ -2354,17 +2465,21 @@
           const form = button.closest("[data-category-edit-form]");
           const name =
             form?.dataset.originalName || "this category";
-          const confirmed = window.confirm(
-            `Delete “${name}”? Its transactions and budgets will move to Other. ` +
+          const confirmed = await confirmAction({
+            title: "Delete this category?",
+            message:
+              `Delete “${name}”? Its transactions and budgets will move to Other. ` +
               "Child categories will move up one level.",
-          );
+            confirmLabel: "Delete",
+            destructive: true,
+          });
           if (!confirmed) return;
           button.setAttribute("disabled", "");
           if (categoryGlobalStatus) {
             categoryGlobalStatus.textContent = `Deleting ${name}…`;
           }
           try {
-            await requestJson(button.dataset.endpoint, {
+            await api(button.dataset.endpoint, {
               method: "DELETE",
               body: {
                 expected_version: Number(
@@ -2395,7 +2510,8 @@
           button.setAttribute("disabled", "");
           if (status) status.textContent = "Splitting…";
           try {
-            await requestJson(button.dataset.endpoint, {
+            await api(button.dataset.endpoint, {
+              method: "POST",
               body: {
                 expected_version: Number(
                   row?.dataset.categoryVersion,
@@ -2615,10 +2731,13 @@
       const destinationLabel = existingDestination
         ? mergeDestination?.selectedOptions?.[0]?.textContent.trim()
         : `new category “${String(values.get("name") || "").trim()}”`;
-      const confirmed = window.confirm(
-        `Merge ${sourceLabels.join(", ")} into ${destinationLabel}? ` +
+      const confirmed = await confirmAction({
+        title: "Merge these categories?",
+        message:
+          `Merge ${sourceLabels.join(", ")} into ${destinationLabel}? ` +
           "Old and future transactions will resolve to this destination.",
-      );
+        confirmLabel: "Merge",
+      });
       if (!confirmed) {
         mergeSubmit?.focus();
         return;
@@ -2643,7 +2762,8 @@
       updateMergeState();
       if (mergeStatus) mergeStatus.textContent = "Merging…";
       try {
-        await requestJson("/api/v1/categories/merge", {
+        await api("/api/v1/categories/merge", {
+          method: "POST",
           body: {
             source_category_ids: sourceCategoryIds,
             destination: existingDestination
@@ -2670,36 +2790,45 @@
     });
     setMergeMode(false);
 
+    // A net worth role saves as soon as it changes. Saves run in order, so
+    // the last choice wins; a failed save puts the select back.
     document.querySelectorAll("[data-account-group-form]").forEach((form) => {
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const accountId = form.dataset.accountId;
-        const select = form.querySelector('select[name="balance_group"]');
-        const status = form.querySelector("[data-save-status]");
-        const submit = form.querySelector('button[type="submit"]');
-        submit.disabled = true;
+      const accountId = form.dataset.accountId;
+      const select = form.querySelector('select[name="balance_group"]');
+      const status = form.querySelector("[data-save-status]");
+      let savedValue = select.value;
+      let queue = Promise.resolve();
+      const save = async (value) => {
+        if (value === savedValue) return;
         if (status) status.textContent = "Saving…";
         try {
-          await requestJson(
+          const payload = await api(
             `/api/v1/accounts/${encodeURIComponent(accountId)}/balance-group`,
             {
               method: "PUT",
-              body: { balance_group: select.value || null },
+              body: { balance_group: value || null },
             },
           );
+          savedValue = value;
           const current = form.querySelector("small");
+          const effective = payload?.account?.balance_group;
           if (current) {
             const prefix = current.textContent.split(" · currently ")[0];
             current.textContent = `${prefix} · currently ${
-              select.value ? wealthGroupLabels[select.value] : "automatic"
+              wealthGroupLabels[effective] || "unclassified"
             }`;
           }
           if (status) status.textContent = "Saved";
         } catch (error) {
+          select.value = savedValue;
           if (status) status.textContent = error.message || "Couldn’t save";
-        } finally {
-          submit.disabled = false;
         }
+      };
+      select.addEventListener("change", () => form.requestSubmit());
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const value = select.value;
+        queue = queue.then(() => save(value));
       });
     });
 
@@ -2794,7 +2923,8 @@
       if (status) status.textContent = "Saving…";
       try {
         const payload = manualAssetPayload(form);
-        const result = await requestJson("/api/v1/manual-assets", {
+        const result = await api("/api/v1/manual-assets", {
+          method: "POST",
           body: payload,
         });
         if (result.demo) {
@@ -2844,7 +2974,7 @@
         submit.disabled = true;
         if (status) status.textContent = "Saving…";
         try {
-          const result = await requestJson(
+          const result = await api(
             `/api/v1/manual-assets/${encodeURIComponent(assetId)}`,
             {
               method: "PUT",
@@ -2866,11 +2996,17 @@
         const assetId = button.dataset.manualAssetArchive;
         const item = button.closest("[data-manual-asset-item]");
         const status = item?.querySelector("[data-save-status]");
-        if (!window.confirm("Archive this asset? It will leave current net worth totals but retain its history.")) return;
+        const confirmed = await confirmAction({
+          title: "Archive this asset?",
+          message:
+            "Archive this asset? It will leave current net worth totals but retain its history.",
+          confirmLabel: "Archive",
+        });
+        if (!confirmed) return;
         button.disabled = true;
         if (status) status.textContent = "Archiving…";
         try {
-          await requestJson(
+          await api(
             `/api/v1/manual-assets/${encodeURIComponent(assetId)}`,
             { method: "DELETE" },
           );
@@ -2901,7 +3037,6 @@
     ) {
       return;
     }
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
     const oauthStorageKey = "money.plaid.oauth";
     let loadingPromise;
 
@@ -2974,21 +3109,6 @@
       return loadingPromise;
     };
 
-    const postJson = async (url, body = {}) => {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        body: JSON.stringify(body),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.message || "Connection failed");
-      return payload;
-    };
-
     const createHandler = ({
       token,
       itemId,
@@ -3013,14 +3133,18 @@
                 : "Connecting and starting the first sync…";
             }
             if (itemId) {
-              await postJson(
+              await api(
                 `/api/v1/plaid/items/${encodeURIComponent(itemId)}/sync`,
+                { method: "POST" },
               );
             } else {
-              await postJson("/api/v1/plaid/exchange", {
-                public_token: publicToken,
-                institution_id: metadata?.institution?.institution_id,
-                institution_name: metadata?.institution?.name,
+              await api("/api/v1/plaid/exchange", {
+                method: "POST",
+                body: {
+                  public_token: publicToken,
+                  institution_id: metadata?.institution?.institution_id,
+                  institution_name: metadata?.institution?.name,
+                },
               });
             }
             if (status) {
@@ -3060,7 +3184,7 @@
       if (status) status.textContent = "Opening Plaid Link…";
       try {
         const [{ link_token: token, expiration }] = await Promise.all([
-          postJson(linkTokenUrl),
+          api(linkTokenUrl, { method: "POST" }),
           loadScript(),
         ]);
         storeOauthSession({
@@ -3104,26 +3228,20 @@
         const warning = retainHistory
           ? "Remove this Plaid connection and retain archived financial history?"
           : "Remove this Plaid connection and permanently purge its imported financial data?";
-        if (!window.confirm(warning)) return;
+        const confirmed = await confirmAction({
+          title: "Remove this connection?",
+          message: warning,
+          confirmLabel: "Remove",
+          destructive: true,
+        });
+        if (!confirmed) return;
         trigger.disabled = true;
         if (status) status.textContent = "Removing connection…";
         try {
-          const response = await fetch(
-            `/api/v1/plaid/items/${encodeURIComponent(itemId)}`,
-            {
-              method: "DELETE",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
-                "X-CSRF-Token": csrfToken,
-              },
-              body: JSON.stringify({ retain_history: retainHistory }),
-            },
-          );
-          if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            throw new Error(payload.message || "Removal failed");
-          }
+          await api(`/api/v1/plaid/items/${encodeURIComponent(itemId)}`, {
+            method: "DELETE",
+            body: { retain_history: retainHistory },
+          });
           if (status) status.textContent = retainHistory
             ? "Connection removed. Archived history was retained."
             : "Connection and imported data removed.";
@@ -3204,8 +3322,6 @@
     );
     if (!importDialog && !valuesDialog) return;
 
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     let previewDigest = null;
     const appleCardUploadType =
       "application/vnd.money.apple-card-import";
@@ -3215,22 +3331,6 @@
         style: "currency",
         currency: "USD",
       }).format(Number(amountMinor || 0) / 100);
-
-    const fetchJson = async (url, options = {}) => {
-      const response = await fetch(url, {
-        ...options,
-        headers: {
-          Accept: "application/json",
-          "X-CSRF-Token": csrfToken,
-          ...(options.headers || {}),
-        },
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(payload.message || `Request failed with ${response.status}`);
-      }
-      return payload;
-    };
 
     const appleCardUploadPayload = async (form, digest = null) => {
       const values = new FormData(form);
@@ -3317,7 +3417,7 @@
       submit.disabled = true;
       if (importStatus) importStatus.textContent = "Checking the CSV…";
       try {
-        const payload = await fetchJson(
+        const payload = await api(
           "/api/v1/apple-card/imports/preview",
           {
             method: "POST",
@@ -3380,7 +3480,7 @@
       submit.disabled = true;
       if (importStatus) importStatus.textContent = "Importing transactions…";
       try {
-        const payload = await fetchJson("/api/v1/apple-card/imports", {
+        const payload = await api("/api/v1/apple-card/imports", {
           method: "POST",
           headers: { "Content-Type": appleCardUploadType },
           body: JSON.stringify(
@@ -3415,15 +3515,14 @@
       submit.disabled = true;
       if (status) status.textContent = "Saving…";
       try {
-        await fetchJson("/api/v1/apple-card/account", {
+        await api("/api/v1/apple-card/account", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: {
             balance: values.get("balance"),
             credit_limit: values.get("credit_limit"),
             balance_as_of: values.get("balance_as_of"),
             last_four: values.get("last_four"),
-          }),
+          },
         });
         if (status) status.textContent = "Card values updated.";
         window.setTimeout(() => window.location.reload(), 700);
@@ -3446,16 +3545,21 @@
           const warning = retainHistory
             ? "Remove Apple Card and retain its archived history?"
             : "Remove Apple Card and permanently purge its imported transactions?";
-          if (!window.confirm(warning)) return;
+          const confirmed = await confirmAction({
+            title: "Remove Apple Card?",
+            message: warning,
+            confirmLabel: "Remove",
+            destructive: true,
+          });
+          if (!confirmed) return;
           button.disabled = true;
           if (connectionStatus) {
             connectionStatus.textContent = "Removing Apple Card…";
           }
           try {
-            await fetchJson("/api/v1/apple-card/connection", {
+            await api("/api/v1/apple-card/connection", {
               method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ retain_history: retainHistory }),
+              body: { retain_history: retainHistory },
             });
             window.location.reload();
           } catch (error) {
@@ -3494,8 +3598,6 @@
       "[data-pending-edit-recoveries]",
     );
     if (!root) return;
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
 
     const submitRecoveryAction = async (
       recovery,
@@ -3515,21 +3617,7 @@
       recovery.setAttribute("aria-busy", "true");
       if (status) status.textContent = progress;
       try {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            "X-CSRF-Token": csrfToken,
-          },
-          body: JSON.stringify(body),
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            payload.message || `Update failed with ${response.status}`,
-          );
-        }
+        await api(endpoint, { method: "POST", body });
         if (status) status.textContent = "Saved. Refreshing…";
         window.setTimeout(() => window.location.reload(), 350);
       } catch (error) {
@@ -3571,12 +3659,15 @@
         const dismiss = recovery.querySelector(
           "[data-pending-edit-recovery-dismiss]",
         );
-        dismiss?.addEventListener("click", () => {
+        dismiss?.addEventListener("click", async () => {
           if (
             !dismiss.dataset.endpoint ||
-            !window.confirm(
-              "Dismiss these saved edits? This cannot be undone.",
-            )
+            !(await confirmAction({
+              title: "Dismiss saved edits?",
+              message: "Dismiss these saved edits? This cannot be undone.",
+              confirmLabel: "Dismiss",
+              destructive: true,
+            }))
           ) {
             return;
           }
@@ -3616,8 +3707,6 @@
     const toggles = [
       ...root.querySelectorAll("[data-bulk-change]"),
     ];
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     let selectionMode = false;
 
     const selectedInputs = () =>
@@ -3849,28 +3938,13 @@
       submit.disabled = true;
       if (status) status.textContent = "Saving changes…";
       try {
-        const response = await fetch(
-          "/api/v1/transactions/batch-edit",
-          {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrfToken,
-            },
-            body: JSON.stringify({
-              transaction_ids: transactionIds,
-              changes,
-            }),
+        const payload = await api("/api/v1/transactions/batch-edit", {
+          method: "POST",
+          body: {
+            transaction_ids: transactionIds,
+            changes,
           },
-        );
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            payload.message ||
-              `Update failed with ${response.status}`,
-          );
-        }
+        });
         const count = payload.updated_count ?? transactionIds.length;
         if (status) {
           status.textContent = `${count} transaction${
@@ -3891,8 +3965,6 @@
   }
 
   function transactionNotes(root = document) {
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     root
       .querySelectorAll("[data-transaction-note-form]")
       .forEach((form) => {
@@ -3916,28 +3988,16 @@
           submit.disabled = true;
           if (status) status.textContent = "Saving…";
           try {
-            const response = await fetch(
+            const payload = await api(
               `/api/v1/transactions/${encodeURIComponent(transactionId)}/note`,
               {
                 method: "PUT",
-                headers: {
-                  Accept: "application/json",
-                  "Content-Type": "application/json",
-                  "X-CSRF-Token": csrfToken,
-                },
-                body: JSON.stringify({
+                body: {
                   note: input.value,
                   expected_note_version: expectedVersion,
-                }),
+                },
               },
             );
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok) {
-              throw new Error(
-                payload.message ||
-                  `Update failed with ${response.status}`,
-              );
-            }
             input.value = payload.note || "";
             form.dataset.noteVersion = String(
               payload.note_version ?? expectedVersion + 1,
@@ -3972,8 +4032,6 @@
   }
 
   function transactionOrganization(root = document) {
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     root
       .querySelectorAll(
         "[data-transaction-category-form], [data-transaction-organize-form]",
@@ -4046,28 +4104,13 @@
           submit.disabled = true;
           if (status) status.textContent = "Saving…";
           try {
-            const response = await fetch(
-              "/api/v1/transactions/batch-edit",
-              {
-                method: "POST",
-                headers: {
-                  Accept: "application/json",
-                  "Content-Type": "application/json",
-                  "X-CSRF-Token": csrfToken,
-                },
-                body: JSON.stringify({
-                  transaction_ids: [transactionId],
-                  changes,
-                }),
+            await api("/api/v1/transactions/batch-edit", {
+              method: "POST",
+              body: {
+                transaction_ids: [transactionId],
+                changes,
               },
-            );
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok) {
-              throw new Error(
-                payload.message ||
-                  `Update failed with ${response.status}`,
-              );
-            }
+            });
             if (status) status.textContent = "Changes saved";
             window.setTimeout(() => window.location.reload(), 350);
           } catch (error) {
@@ -4368,8 +4411,6 @@
   }
 
   function transactionRecurringPatterns(root = document) {
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     root
       .querySelectorAll("[data-transaction-recurring-form]")
       .forEach((form) => {
@@ -4384,31 +4425,14 @@
           if (submit) submit.disabled = busy;
           if (remove) remove.disabled = busy;
         };
-        const request = async (method, body = null) => {
+        const request = async (method, body) => {
           setBusy(true);
           if (status) {
             status.textContent =
               method === "DELETE" ? "Removing…" : "Saving…";
           }
           try {
-            const response = await fetch(form.dataset.endpoint, {
-              method,
-              headers: {
-                Accept: "application/json",
-                ...(body
-                  ? { "Content-Type": "application/json" }
-                  : {}),
-                "X-CSRF-Token": csrfToken,
-              },
-              ...(body ? { body: JSON.stringify(body) } : {}),
-            });
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok) {
-              throw new Error(
-                payload.message ||
-                  `Update failed with ${response.status}`,
-              );
-            }
+            const payload = await api(form.dataset.endpoint, { method, body });
             if (status) {
               const action =
                 method === "DELETE" ? "Removed" : "Saved";
@@ -4476,8 +4500,6 @@
     const inputs = cards
       .map((card) => card.querySelector("[data-insight-select]"))
       .filter(Boolean);
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     let selectionMode = false;
     let contextWasOpen = false;
     let selectionBusy = false;
@@ -4639,27 +4661,16 @@
         status.textContent = `Saving ${findingIds.length} insight${findingIds.length === 1 ? "" : "s"}…`;
       }
       try {
-        const response = await fetch("/api/v1/insights/batch-action", {
+        const payload = await api("/api/v1/insights/batch-action", {
           method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            "X-CSRF-Token": csrfToken,
-          },
-          body: JSON.stringify({
+          body: {
             finding_ids: findingIds,
             action: action.value,
             ...(action.value === "report_incorrect"
               ? { reason_code: reason?.value }
               : {}),
-          }),
+          },
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            payload.message || `Update failed with ${response.status}`,
-          );
-        }
         if (status) {
           const updatedCount =
             Number(payload.updated_count) || findingIds.length;
@@ -4687,8 +4698,6 @@
   }
 
   function insightActions() {
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     document.querySelectorAll("[data-insight-action]").forEach((button) => {
       button.addEventListener("click", async () => {
         const findingId = button.dataset.findingId;
@@ -4699,28 +4708,30 @@
           document.querySelector("[data-insight-action-status]");
         const confirmation = button.dataset.confirmMessage;
         const reasonCode = button.dataset.reasonCode;
-        if (confirmation && !window.confirm(confirmation)) return;
+        const deleting = action === "delete";
+        if (
+          confirmation &&
+          !(await confirmAction({
+            title: deleting ? "Delete this insight?" : "Update this insight?",
+            message: confirmation,
+            confirmLabel: deleting ? "Delete" : "Confirm",
+            destructive: deleting,
+          }))
+        ) {
+          return;
+        }
         button.disabled = true;
         if (status) status.textContent = "Saving…";
         try {
-          const deleting = action === "delete";
-          const response = await fetch(
+          await api(
             deleting
               ? `/api/v1/insights/${encodeURIComponent(findingId)}`
               : `/api/v1/insights/${encodeURIComponent(findingId)}/actions/${encodeURIComponent(action)}`,
             {
               method: deleting ? "DELETE" : "POST",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
-                "X-CSRF-Token": csrfToken,
-              },
-              body: JSON.stringify(
-                reasonCode ? { reason_code: reasonCode } : {},
-              ),
+              body: reasonCode ? { reason_code: reasonCode } : {},
             },
           );
-          if (!response.ok) throw new Error("Action failed");
           if (
             [
               "archive",
@@ -4798,8 +4809,6 @@
     const dialogTitle = root.querySelector(
       "[data-cleanup-rule-dialog-title]",
     );
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     const endpoint = "/api/v1/transaction-cleanup-rules";
     const fields = {
       display_name: root.querySelector(
@@ -5084,31 +5093,8 @@
       matcherValue?.focus();
     };
 
-    const request = async (url, options = {}) => {
-      const response = await fetch(url, {
-        ...options,
-        headers: {
-          Accept: "application/json",
-          ...(options.body
-            ? {
-                "Content-Type": "application/json",
-                "X-CSRF-Token": csrfToken,
-              }
-            : {}),
-          ...options.headers,
-        },
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          payload.message || `Request failed with ${response.status}`,
-        );
-      }
-      return payload;
-    };
-
     const loadRules = async () => {
-      const payload = await request(endpoint);
+      const payload = await api(endpoint);
       rules = new Map(
         responseRules(payload)
           .filter((rule) => rule?.id)
@@ -5182,21 +5168,22 @@
       if (!event.target.closest("[data-cleanup-rule-delete]")) {
         return;
       }
-      const confirmed = window.confirm(
-        `Delete the rule for “${rule.matcher?.value}”? ` +
+      const confirmed = await confirmAction({
+        title: "Delete this rule?",
+        message:
+          `Delete the rule for “${rule.matcher?.value}”? ` +
           "Existing automatic changes will revert and matching will stop. " +
           "Manual edits will stay.",
-      );
+        confirmLabel: "Delete",
+        destructive: true,
+      });
       if (!confirmed) return;
       if (status) status.textContent = "Deleting rule…";
       try {
-        await request(
-          `${endpoint}/${encodeURIComponent(rule.id)}`,
-          {
-            method: "DELETE",
-            body: "{}",
-          },
-        );
+        await api(`${endpoint}/${encodeURIComponent(rule.id)}`, {
+          method: "DELETE",
+          body: {},
+        });
         await loadRules();
         if (status) status.textContent = "Rule deleted";
       } catch (error) {
@@ -5223,21 +5210,18 @@
           : "Disabling rule…";
       }
       try {
-        await request(
-          `${endpoint}/${encodeURIComponent(rule.id)}`,
-          {
-            method: "PUT",
-            body: JSON.stringify({
-              matcher: {
-                field: rule.matcher.field,
-                mode: rule.matcher.mode ?? "exact",
-                value: rule.matcher.value,
-              },
-              changes: rule.changes,
-              enabled: toggle.checked,
-            }),
+        await api(`${endpoint}/${encodeURIComponent(rule.id)}`, {
+          method: "PUT",
+          body: {
+            matcher: {
+              field: rule.matcher.field,
+              mode: rule.matcher.mode ?? "exact",
+              value: rule.matcher.value,
+            },
+            changes: rule.changes,
+            enabled: toggle.checked,
           },
-        );
+        });
         await loadRules();
         if (status) {
           status.textContent = toggle.checked
@@ -5308,9 +5292,9 @@
       if (formSubmit) formSubmit.disabled = true;
       if (formStatus) formStatus.textContent = "Saving rule…";
       try {
-        await request(url, {
+        await api(url, {
           method,
-          body: JSON.stringify({
+          body: {
             matcher: {
               field: matcherField?.value,
               mode: matcherMode?.value,
@@ -5319,7 +5303,7 @@
             },
             changes,
             enabled: Boolean(enabledInput?.checked),
-          }),
+          },
         });
         await loadRules();
         dialog?.close();
@@ -5354,9 +5338,9 @@
       rerun.setAttribute("disabled", "");
       if (rerunStatus) rerunStatus.textContent = "Re-running all rules…";
       try {
-        const result = await request(`${endpoint}/rerun`, {
+        const result = await api(`${endpoint}/rerun`, {
           method: "POST",
-          body: "{}",
+          body: {},
         });
         await loadRules();
         if (rerunStatus) {
@@ -5410,8 +5394,6 @@
     const selectedCount = root.querySelector(
       "[data-cleanup-selected-count]",
     );
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
     let searchController;
     let currentRuleSource = {
       raw_merchant: root.dataset.cleanupSourceMerchant || null,
@@ -5631,17 +5613,9 @@
         );
         url.searchParams.set("q", query);
         url.searchParams.set("limit", "50");
-        const response = await fetch(url, {
-          headers: { Accept: "application/json" },
+        const payload = await api(url, {
           signal: searchController.signal,
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            payload.message ||
-              `Search failed with ${response.status}`,
-          );
-        }
         renderMatches(payload);
         if (searchStatus) {
           const count =
@@ -5828,28 +5802,13 @@
       submit.disabled = true;
       if (saveStatus) saveStatus.textContent = "Applying changes…";
       try {
-        const response = await fetch(
-          "/api/v1/transactions/batch-edit",
-          {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrfToken,
-            },
-            body: JSON.stringify({
-              transaction_ids: transactionIds,
-              changes,
-            }),
+        const payload = await api("/api/v1/transactions/batch-edit", {
+          method: "POST",
+          body: {
+            transaction_ids: transactionIds,
+            changes,
           },
-        );
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          throw new Error(
-            payload.message ||
-              `Update failed with ${response.status}`,
-          );
-        }
+        });
         if (saveStatus) {
           const count =
             payload.updated_count ?? transactionIds.length;
@@ -5897,8 +5856,6 @@
     if (!root) return;
     const dialog = document.querySelector("[data-credit-score-dialog]");
     const scope = dialog || root;
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
 
     root
       .querySelector("[data-credit-score-dialog-open]")
@@ -5909,25 +5866,6 @@
     dialog?.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
-
-    const requestJson = async (url, { method = "PUT", body } = {}) => {
-      const response = await fetch(url, {
-        method,
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          payload.message || `Credit score update failed with ${response.status}`,
-        );
-      }
-      return payload;
-    };
 
     const statusFor = (element) =>
       element.querySelector("[data-credit-score-status]") ||
@@ -5989,17 +5927,14 @@
         const sourceInput = sourcePayload(form);
         const observation = observationPayload(form);
         setBusy(form, true, "Adding source…");
-        const source = await requestJson(
-          "/api/v1/credit-score-sources",
-          {
-            method: "POST",
-            body: sourceInput,
-          },
-        );
+        const source = await api("/api/v1/credit-score-sources", {
+          method: "POST",
+          body: sourceInput,
+        });
         createdSource = source.source;
-        await requestJson(
+        await api(
           `/api/v1/credit-score-sources/${encodeURIComponent(createdSource.id)}/observations/${encodeURIComponent(observation.observedOn)}`,
-          { body: { score: observation.score } },
+          { method: "PUT", body: { score: observation.score } },
         );
         const status = statusFor(form);
         if (status) status.textContent = "Source added";
@@ -6026,9 +5961,9 @@
           try {
             const observation = observationPayload(form);
             setBusy(form, true, "Saving score…");
-            await requestJson(
+            await api(
               `/api/v1/credit-score-sources/${encodeURIComponent(form.dataset.sourceId)}/observations/${encodeURIComponent(observation.observedOn)}`,
-              { body: { score: observation.score } },
+              { method: "PUT", body: { score: observation.score } },
             );
             const status = statusFor(form);
             if (status) status.textContent = "Score saved";
@@ -6062,9 +5997,9 @@
           try {
             const sourceInput = sourcePayload(form);
             setBusy(form, true, "Saving source…");
-            await requestJson(
+            await api(
               `/api/v1/credit-score-sources/${encodeURIComponent(form.dataset.sourceId)}`,
-              { body: sourceInput },
+              { method: "PUT", body: sourceInput },
             );
             const status = statusFor(form);
             if (status) status.textContent = "Source saved";
@@ -6079,19 +6014,19 @@
       .querySelectorAll("[data-credit-score-archive]")
       .forEach((button) => {
         button.addEventListener("click", async () => {
-          if (
-            !window.confirm(
+          const confirmed = await confirmAction({
+            title: "Archive this score source?",
+            message:
               "Archive this score source? It will leave current averages while its earlier history stays intact.",
-            )
-          ) {
-            return;
-          }
+            confirmLabel: "Archive",
+          });
+          if (!confirmed) return;
           const source = button.closest("[data-credit-score-source]");
           const status = statusFor(button.closest("form") || source);
           button.disabled = true;
           if (status) status.textContent = "Archiving…";
           try {
-            await requestJson(
+            await api(
               `/api/v1/credit-score-sources/${encodeURIComponent(button.dataset.creditScoreArchive)}`,
               { method: "DELETE" },
             );
@@ -6177,8 +6112,11 @@
       });
     });
     if (!forms.length) return;
-    const csrfToken =
-      document.querySelector('meta[name="csrf-token"]')?.content || "";
+    // The Plan API may explain a failure in `error` rather than `message`.
+    const planError = (error, fallback) =>
+      error.payload
+        ? error.payload.message || error.payload.error || fallback
+        : error.message || fallback;
     const goalDialogOpeners = root.querySelectorAll(
       "[data-goal-dialog-open]",
     );
@@ -6426,20 +6364,10 @@
         if (submitter) submitter.disabled = true;
         if (status) status.textContent = "Saving…";
         try {
-          const response = await fetch(form.dataset.endpoint, {
+          const body = await api(form.dataset.endpoint, {
             method: form.dataset.method || "POST",
-            credentials: "same-origin",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrfToken,
-            },
-            body: JSON.stringify(payloadFor(form, submitter)),
+            body: payloadFor(form, submitter),
           });
-          const body = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error(body.message || body.error || "The plan did not save.");
-          }
           if (status) status.textContent = body.title || "Saved";
           delete form.dataset.idempotencyKey;
           const disclosure = form.closest("[data-plan-disclosure]");
@@ -6462,7 +6390,7 @@
           window.setTimeout(() => window.location.reload(), reloadDelay);
         } catch (error) {
           if (status) {
-            status.textContent = error.message || "The plan did not save.";
+            status.textContent = planError(error, "The plan did not save.");
           }
           if (submitter) submitter.disabled = false;
         }
@@ -6475,24 +6403,22 @@
         const status = form?.querySelector("[data-plan-status]");
         if (
           !form ||
-          !window.confirm(
-            "Remove this category and any child allocations from the budget?",
-          )
+          !(await confirmAction({
+            title: "Remove this budget?",
+            message:
+              "Remove this category and any child allocations from the budget?",
+            confirmLabel: "Remove",
+            destructive: true,
+          }))
         ) {
           return;
         }
         button.disabled = true;
         if (status) status.textContent = "Removing…";
         try {
-          const response = await fetch(button.dataset.endpoint, {
+          const body = await api(button.dataset.endpoint, {
             method: "DELETE",
-            credentials: "same-origin",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrfToken,
-            },
-            body: JSON.stringify({
+            body: {
               expected_version: Number(
                 form.elements.namedItem("expected_version")?.value ?? 0,
               ),
@@ -6500,18 +6426,17 @@
               idempotency_key:
                 window.crypto?.randomUUID?.() ??
                 `web-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-            }),
+            },
           });
-          const body = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error(
-              body.message || body.error || "The budget was not removed.",
-            );
-          }
           if (status) status.textContent = body.title || "Removed";
           window.setTimeout(() => window.location.reload(), 650);
         } catch (error) {
-          if (status) status.textContent = error.message;
+          if (status) {
+            status.textContent = planError(
+              error,
+              "The budget was not removed.",
+            );
+          }
           button.disabled = false;
         }
       });
@@ -6949,8 +6874,65 @@
     });
   }
 
+  // The date-sorted ledger gets a header per day. A timestamped row is placed
+  // by the viewer's local day, the same day its time shows, so a header never
+  // contradicts its rows; date-only rows are calendar days and stay in UTC.
+  function ledgerDays() {
+    const list = document.querySelector("[data-ledger-days]");
+    if (!list) return;
+    const localDay = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    const calendarDay = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    const timeOfDay = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    let previousKey = "";
+    let group = null;
+    list.querySelectorAll(".transaction-row").forEach((row) => {
+      const time = row.querySelector(".transaction-row__when time");
+      if (!time) return;
+      const instant = new Date(time.dataset.localDateTime || "");
+      let key;
+      let label;
+      if (Number.isFinite(instant.getTime())) {
+        key = localDay.format(instant);
+        label = key;
+        time.textContent = timeOfDay.format(instant);
+      } else {
+        key = time.getAttribute("datetime").slice(0, 10);
+        label = calendarDay.format(new Date(`${key}T00:00:00Z`));
+        time.hidden = true;
+      }
+      const item = row.closest("[data-bulk-transaction-row]") ?? row;
+      if (key !== previousKey) {
+        // Each day is its own block, so its sticky header leaves with it.
+        previousKey = key;
+        group = document.createElement("div");
+        group.className = "transaction-day-group";
+        const heading = document.createElement("h3");
+        heading.className = "transaction-day";
+        heading.textContent = label;
+        group.append(heading);
+        item.before(group);
+      }
+      group.append(item);
+    });
+  }
+
   function initialize() {
     localDateTimes();
+    ledgerDays();
     dismissibleNotifications();
     accountAliases();
     mobileNavigation();

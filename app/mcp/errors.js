@@ -1,3 +1,5 @@
+import { errorStatus } from "../httpError.js";
+
 export const FINANCE_MCP_ERROR_CODES = Object.freeze({
   INVALID_REQUEST: "invalid_request",
   NOT_FOUND: "not_found",
@@ -8,6 +10,13 @@ export const FINANCE_MCP_ERROR_CODES = Object.freeze({
 });
 
 const KNOWN_CODES = new Set(Object.values(FINANCE_MCP_ERROR_CODES));
+
+const STATUS_CODES = Object.freeze({
+  400: FINANCE_MCP_ERROR_CODES.INVALID_REQUEST,
+  404: FINANCE_MCP_ERROR_CODES.NOT_FOUND,
+  409: FINANCE_MCP_ERROR_CODES.CONFLICT,
+  503: FINANCE_MCP_ERROR_CODES.UNAVAILABLE,
+});
 
 const DEFAULT_MESSAGES = Object.freeze({
   [FINANCE_MCP_ERROR_CODES.INVALID_REQUEST]:
@@ -100,9 +109,20 @@ export function normalizeFinanceMcpError(error) {
   }
 
   if (KNOWN_CODES.has(error?.code)) {
-    return new FinanceMcpError(error.code, undefined, {
-      cause: error,
-    });
+    return new FinanceMcpError(
+      error.code,
+      error.expose === true ? error.message : undefined,
+      { cause: error },
+    );
+  }
+
+  const codeForStatus = STATUS_CODES[errorStatus(error)];
+  if (codeForStatus) {
+    return new FinanceMcpError(
+      codeForStatus,
+      error?.expose === true ? error.message : undefined,
+      { cause: error },
+    );
   }
 
   return new FinanceMcpError(FINANCE_MCP_ERROR_CODES.INTERNAL_ERROR, undefined, {

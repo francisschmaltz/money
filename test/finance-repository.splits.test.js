@@ -150,12 +150,15 @@ test("category-filtered transactions expose one split aggregate without replacin
   assert.equal(transaction.split_version, 3);
 });
 
-test("observed categories include split-only categories", async () => {
+test("category counts include split-only transactions, and only when asked", async () => {
   const db = fakePool();
   const repository = new PgFinanceRepository(db.pool);
 
-  await repository.listTransactionCategories("shared");
+  await repository.listSpendingCategories("shared");
+  assert.doesNotMatch(db.calls[0].sql, /category_transactions/);
 
+  db.calls.length = 0;
+  await repository.listSpendingCategories("shared", { includeCounts: true });
   assert.match(db.calls[0].sql, /WITH category_transactions AS/);
   assert.match(
     db.calls[0].sql,
@@ -253,25 +256,25 @@ test("transaction sorting uses stable keys and sort-aware cursors", async () => 
   const cases = [
     {
       sort: "date",
-      order: /ORDER BY posted_on DESC, id DESC/,
+      order: /ORDER BY occurred_on DESC, id DESC/,
       key: "2026-07-26",
     },
     {
       sort: "merchant",
       order:
-        /ORDER BY transaction_sort_merchant ASC, posted_on DESC, id DESC/,
+        /ORDER BY transaction_sort_merchant ASC, occurred_on DESC, id DESC/,
       key: "alpha market",
     },
     {
       sort: "category",
       order:
-        /ORDER BY transaction_sort_category ASC, posted_on DESC, id DESC/,
+        /ORDER BY transaction_sort_category ASC, occurred_on DESC, id DESC/,
       key: "groceries",
     },
     {
       sort: "cost",
       order:
-        /ORDER BY transaction_sort_cost DESC, posted_on DESC, id DESC/,
+        /ORDER BY transaction_sort_cost DESC, occurred_on DESC, id DESC/,
       key: "5000",
       expression:
         /CASE\s+WHEN COALESCE\(\s*category_split\.amount_minor,\s*t\.amount_minor\s*\) < 0[\s\S]*?ELSE -1\s+END AS transaction_sort_cost/,
@@ -318,7 +321,7 @@ test("transaction sorting uses stable keys and sort-aware cursors", async () => 
     }
     assert.equal(cursor.sort, expected.sort);
     assert.equal(cursor.key, expected.key);
-    assert.equal(cursor.posted_on, "2026-07-26");
+    assert.equal(cursor.occurred_on, "2026-07-26");
     assert.equal(cursor.id, "transaction-1");
 
     await repository.listTransactions("shared", {

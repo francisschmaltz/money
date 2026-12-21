@@ -5,15 +5,18 @@ import { readFile } from "node:fs/promises";
 
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
+import { demoPage } from "./support/demo.js";
+import { formatMoney, viewHelpers } from "../app/routes/web.js";
 
 const creditView = path.resolve("app/views/credit.ejs");
 
+const demo = await demoPage(test, "credit");
+const demoAll = await demoPage(test, "credit", { period: "all" });
+
 async function renderCredit(overrides = {}) {
   return ejs.renderFile(creditView, {
-    ...buildDemoModel(),
-    formatMoney,
+    ...demo,
+    ...viewHelpers,
     activePath: "/credit",
     currentPath: "/credit",
     pageTitle: "Credit",
@@ -39,7 +42,6 @@ test("formatMoney supports scoped whole-dollar output without changing defaults"
 });
 
 test("credit page defaults to one month and shows weighted totals", async () => {
-  const demo = buildDemoModel();
   const html = await renderCredit();
 
   assert.match(html, /href="\/credit" aria-current="page"/);
@@ -70,8 +72,8 @@ test("credit page defaults to one month and shows weighted totals", async () => 
   );
   assert.match(html, /planning metric only, not a lender or underwriting score/);
   assert.match(html, /data-chart="credit-score"/);
-  assert.match(html, /data-series="[^"]*Francis/);
-  assert.match(html, /data-series="[^"]*Household member/);
+  assert.match(html, /data-series="[^"]*Demo User/);
+  assert.match(html, /data-series="[^"]*Alex Demo/);
   assert.match(html, /data-series="[^"]*Household average/);
   assert.equal(
     (html.match(/class="period-select period-select--credit"/g) || [])
@@ -91,8 +93,8 @@ test("credit page defaults to one month and shows weighted totals", async () => 
   assert.match(html, /data-credit-score-dialog-open/);
   assert.match(html, /<dialog class="credit-score-dialog"/);
   assert.match(html, /Manage my scores/);
-  assert.match(html, /2 sources · updated 6 days ago/);
-  assert.match(html, /1 source · updated 16 days ago/);
+  assert.match(html, /2 sources · updated \d+ days ago/);
+  assert.match(html, /1 source · updated \d+ days ago/);
   assert.match(html, /American Express/);
   assert.match(html, /Credit Karma–TransUnion/);
   assert.match(html, /data-credit-score-source-create/);
@@ -150,18 +152,9 @@ test("credit score forms capture values before disabling their controls", async 
 });
 
 test("credit timeframe switcher selects the requested history", async () => {
-  const demo = buildDemoModel();
   const html = await renderCredit({
+    ...demoAll,
     query: { period: "all" },
-    creditData: demo.creditHistories.all,
-    creditScoreData: {
-      ...demo.creditScoreData,
-      period: {
-        ...demo.creditScoreData.period,
-        name: "all",
-        label: "All history",
-      },
-    },
   });
 
   assert.match(
@@ -176,10 +169,9 @@ test("credit timeframe switcher selects the requested history", async () => {
 });
 
 test("credit page renders an honest empty state", async () => {
-  const demo = buildDemoModel();
   const html = await renderCredit({
     creditData: {
-      period: demo.creditHistories["1m"].period,
+      period: demo.creditData.period,
       summary: {
         card_count: 0,
         total_balance_owed: { amount_minor: 0, currency: "USD" },

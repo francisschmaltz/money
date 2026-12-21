@@ -3,8 +3,8 @@ import test from "node:test";
 import path from "node:path";
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
+import { demoPage } from "./support/demo.js";
+import { viewHelpers } from "../app/routes/web.js";
 import { buildPortfolioSummary } from "../app/services/analytics.js";
 import { createFinanceService } from "../app/services/financeService.js";
 import { detectInvestmentInsights } from "../app/services/insightDetectors.js";
@@ -16,6 +16,7 @@ import {
 } from "../app/services/portfolioPresentation.js";
 
 const NOW = new Date("2026-07-27T19:00:00.000Z");
+const demo = await demoPage(test, "portfolio");
 
 function usd(amountMinor) {
   return { amount_minor: amountMinor, currency: "USD" };
@@ -534,12 +535,11 @@ test("portfolio page model presents E*TRADE currency as a cash balance", async (
 });
 
 test("portfolio HTML shows cash value without rendering CUR:USD as a stock", async () => {
-  const demo = buildDemoModel();
   const html = await ejs.renderFile(
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",
@@ -617,7 +617,6 @@ test("portfolio HTML shows cash value without rendering CUR:USD as a stock", asy
 });
 
 test("portfolio HTML labels an account balance whose allocation is pending", async () => {
-  const demo = buildDemoModel();
   const [pending] = portfolioPendingBalanceRows({
     accounts: [
       {
@@ -633,7 +632,7 @@ test("portfolio HTML labels an account balance whose allocation is pending", asy
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",
@@ -666,7 +665,6 @@ test("portfolio HTML labels an account balance whose allocation is pending", asy
 });
 
 test("portfolio HTML shows one combined security with its account positions", async () => {
-  const demo = buildDemoModel();
   const combined = consolidatePortfolioHoldingRows([
     {
       id: "holding-ira",
@@ -709,7 +707,7 @@ test("portfolio HTML shows one combined security with its account positions", as
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",

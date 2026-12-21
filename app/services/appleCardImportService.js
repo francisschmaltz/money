@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 import {
   exactDecimalToMinor,
   parseAppleCardCsv,
@@ -11,7 +12,7 @@ function requiredDate(value, fieldName) {
     Number.isNaN(parsed.getTime()) ||
     parsed.toISOString().slice(0, 10) !== normalized
   ) {
-    throw new TypeError(`${fieldName} must be an ISO date`);
+    throw badRequest(`${fieldName} must be an ISO date`);
   }
   return normalized;
 }
@@ -24,10 +25,10 @@ function optionalMoney(value, fieldName, { nonnegative = false } = {}) {
   try {
     minor = exactDecimalToMinor(value);
   } catch {
-    throw new TypeError(`${fieldName} must be an exact dollar amount`);
+    throw badRequest(`${fieldName} must be an exact dollar amount`);
   }
   if (nonnegative && minor < 0) {
-    throw new TypeError(`${fieldName} cannot be negative`);
+    throw badRequest(`${fieldName} cannot be negative`);
   }
   return minor;
 }
@@ -36,7 +37,7 @@ function optionalLastFour(value) {
   const normalized = String(value ?? "").trim();
   if (!normalized) return null;
   if (!/^\d{4}$/.test(normalized)) {
-    throw new TypeError("lastFour must contain exactly four digits");
+    throw badRequest("lastFour must contain exactly four digits");
   }
   return normalized;
 }
@@ -118,7 +119,7 @@ export class AppleCardImportService {
       throw error;
     }
     if (parsed.rejected_row_count > 0 || parsed.accepted_row_count === 0) {
-      throw new TypeError(
+      throw badRequest(
         "The CSV must contain at least one valid row and no rejected rows",
       );
     }
@@ -145,7 +146,7 @@ export class AppleCardImportService {
       cardValues.some((value) => value != null) &&
       cardValues.some((value) => value == null)
     ) {
-      throw new TypeError(
+      throw badRequest(
         "balance, creditLimit, and balanceAsOf must be supplied together",
       );
     }
@@ -155,7 +156,7 @@ export class AppleCardImportService {
         creditLimitMinor == null ||
         normalizedBalanceAsOf == null)
     ) {
-      throw new TypeError(
+      throw badRequest(
         "balance, creditLimit, and balanceAsOf are required for the first import",
       );
     }
@@ -183,7 +184,7 @@ export class AppleCardImportService {
       nonnegative: true,
     });
     if (balanceMinor == null || creditLimitMinor == null) {
-      throw new TypeError("balance and creditLimit are required");
+      throw badRequest("balance and creditLimit are required");
     }
     const result = await this.#repository.updateAppleCardAccount({
       workspaceId: this.#workspaceId,

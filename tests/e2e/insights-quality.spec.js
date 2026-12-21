@@ -1,8 +1,37 @@
 import { expect, test } from "@playwright/test";
-import { DEMO_IDS } from "../../app/demo/fixtureIds.js";
+
+// Titles the real insight engine produces for the seeded demo household at
+// DEMO_NOW. Finding, transaction, and recurring ids are read from the page.
+const TRANSACTION_INSIGHT = "Review the Xi'an Famous Foods charge";
+const HOLDING_INSIGHT = "Review VTI concentration";
+const RECURRING_INSIGHT = "Decide whether Apple Services is worth it";
+const DUPLICATE_INSIGHT = "Check whether you need both Spotify subscriptions";
+const HABIT_INSIGHT = "Spend less on Groceries";
 
 function insightCard(page, title) {
   return page.locator("[data-insight-card]").filter({ hasText: title });
+}
+
+async function findingId(page, title) {
+  return insightCard(page, title).getAttribute("data-finding-id");
+}
+
+async function batchInsightAction(page, body) {
+  return page.evaluate(async (payload) => {
+    const csrfToken =
+      document.querySelector('meta[name="csrf-token"]')?.content || "";
+    const response = await fetch("/api/v1/insights/batch-action", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: JSON.stringify(payload),
+    });
+    return response.status;
+  }, body);
 }
 
 test("insight review links open the exact transaction, holding, and recurring dialogs", async ({
@@ -10,31 +39,28 @@ test("insight review links open the exact transaction, holding, and recurring di
 }) => {
   await page.goto("/insights");
 
-  const transactionInsight = insightCard(
-    page,
-    "Review the Delta Air Lines charge",
+  const transactionReview = insightCard(page, TRANSACTION_INSIGHT).locator(
+    ".insight-card__solve",
   );
-  await transactionInsight.locator(".insight-card__solve").click();
+  const transactionHref = await transactionReview.getAttribute("href");
+  expect(transactionHref).toMatch(/^\/transactions\?transaction=txn_[\w-]+$/);
+  await transactionReview.click();
   await expect(page).toHaveURL(
-    new RegExp(
-      `/transactions\\?transaction=${DEMO_IDS.transactions.delta}$`,
-    ),
+    new RegExp(`${transactionHref.replace(/[?]/g, "\\?")}$`),
   );
   const transactionDialog = page.locator(
     "dialog[open][data-detail-dialog]",
   );
   await expect(
     transactionDialog.getByRole("heading", {
-      name: "Delta Air Lines",
+      name: "Xi'an Famous Foods",
     }),
   ).toBeVisible();
 
   await page.goto("/insights");
-  const holdingInsight = insightCard(
-    page,
-    "Review VTI concentration",
-  );
-  await holdingInsight.locator(".insight-card__solve").click();
+  await insightCard(page, HOLDING_INSIGHT)
+    .locator(".insight-card__solve")
+    .click();
   await expect(page).toHaveURL(/\/portfolio\?holding=VTI$/);
   const holdingDialog = page.locator("dialog[open][data-detail-dialog]");
   await expect(
@@ -42,20 +68,22 @@ test("insight review links open the exact transaction, holding, and recurring di
   ).toBeVisible();
 
   await page.goto("/insights");
-  const recurringInsight = insightCard(
-    page,
-    "Decide whether Google Workspace is worth it",
+  const recurringReview = insightCard(page, RECURRING_INSIGHT).locator(
+    ".insight-card__solve",
   );
-  await recurringInsight.locator(".insight-card__solve").click();
+  const recurringHref = await recurringReview.getAttribute("href");
+  expect(recurringHref).toMatch(/^\/recurring\?item=recurring_[\w-]+$/);
+  const recurringId = new URL(recurringHref, page.url()).searchParams.get(
+    "item",
+  );
+  await recurringReview.click();
   await expect(page).toHaveURL(
-    new RegExp(
-      `/recurring\\?item=${DEMO_IDS.recurring.googleWorkspace}$`,
-    ),
+    new RegExp(`/recurring\\?item=${recurringId}$`),
   );
   const recurringDialog = page.locator("dialog[open][data-detail-dialog]");
   await expect(
     recurringDialog.getByRole("heading", {
-      name: "Google Workspace",
+      name: "Apple Services",
     }),
   ).toBeVisible();
   await expect(recurringDialog).toContainText("Known subscription service");
@@ -65,63 +93,67 @@ test("insight review links open the exact transaction, holding, and recurring di
     }),
   ).toBeVisible();
 
-  await page.goto(
-    `/recurring?stream=${DEMO_IDS.recurring.googleWorkspace}`,
-  );
+  await page.goto(`/recurring?stream=${recurringId}`);
   await expect(
     page
       .locator("dialog[open][data-detail-dialog]")
       .getByRole("heading", {
-        name: "Google Workspace",
+        name: "Apple Services",
       }),
   ).toBeVisible();
+  const frequentSpending = page
+    .getByRole("heading", { name: "Frequent spending" })
+    .locator("xpath=ancestor::section[1]");
   await expect(
     page.getByRole("heading", { name: "Frequent spending" }),
   ).toBeVisible();
-  await expect(page.getByText("Shell Oil", { exact: true })).toBeVisible();
+  await expect(
+    frequentSpending.getByText("Whole Foods Market", { exact: true }),
+  ).toBeVisible();
 });
 
 test("multi-object review stays on insight detail with linked evidence", async ({
   page,
 }) => {
+  await page.goto("/recurring");
+  const subscriptionHrefs = await page
+    .locator("[data-recurring-section]")
+    .filter({ has: page.getByRole("heading", { name: "Subscriptions" }) })
+    .locator("a.recurring-row")
+    .filter({ hasText: "Spotify" })
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect(subscriptionHrefs).toHaveLength(2);
+
   await page.goto("/insights");
-  const duplicate = insightCard(
-    page,
-    "Check whether you need both Apple subscriptions",
-  );
-  await duplicate.locator(".insight-card__solve").click();
+  const duplicateId = await findingId(page, DUPLICATE_INSIGHT);
+  await insightCard(page, DUPLICATE_INSIGHT)
+    .locator(".insight-card__solve")
+    .click();
 
   await expect(page).toHaveURL(
-    new RegExp(
-      `/insights\\?finding=${DEMO_IDS.insights.subscriptionDuplicate}$`,
-    ),
+    new RegExp(`/insights\\?finding=${duplicateId}$`),
   );
   const detail = page.locator(".selected-detail--insight");
   await expect(
     detail.getByRole("heading", {
-      name: "Check whether you need both Apple subscriptions",
+      name: DUPLICATE_INSIGHT,
     }),
   ).toBeVisible();
-  await expect(
-    detail.getByRole("link", { name: /Apple Services/ }),
-  ).toHaveAttribute(
-    "href",
-    `/recurring?item=${DEMO_IDS.recurring.appleServices}`,
-  );
-  await expect(
-    detail.getByRole("link", { name: /iCloud\+/ }),
-  ).toHaveAttribute(
-    "href",
-    `/recurring?item=${DEMO_IDS.recurring.iCloud}`,
-  );
+  const evidenceHrefs = await detail
+    .getByRole("link", { name: /Spotify recurring/ })
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect([...evidenceHrefs].sort()).toEqual([...subscriptionHrefs].sort());
 });
 
 test("incorrect feedback sends a structured reason code", async ({
   page,
 }) => {
+  await page.goto("/insights");
+  const subscriptionId = await findingId(page, RECURRING_INSIGHT);
+
   let requestBody;
   await page.route(
-    `**/api/v1/insights/${DEMO_IDS.insights.subscriptionExpensive}/actions/report_incorrect`,
+    `**/api/v1/insights/${subscriptionId}/actions/report_incorrect`,
     async (route) => {
       requestBody = route.request().postDataJSON();
       await route.fulfill({
@@ -131,16 +163,8 @@ test("incorrect feedback sends a structured reason code", async ({
       });
     },
   );
-  await page.goto("/insights");
-  const card = insightCard(
-    page,
-    "Decide whether Google Workspace is worth it",
-  );
-  await card
-    .getByLabel(
-      "Actions for Decide whether Google Workspace is worth it",
-    )
-    .click();
+  const card = insightCard(page, RECURRING_INSIGHT);
+  await card.getByLabel(`Actions for ${RECURRING_INSIGHT}`).click();
   await card.getByRole("button", { name: "Not a subscription" }).click();
 
   await expect.poll(() => requestBody).toEqual({
@@ -162,17 +186,19 @@ test("bulk insight selection applies one action to the exact checked findings", 
   });
 
   await page.goto("/insights");
+  const habitId = await findingId(page, HABIT_INSIGHT);
+  const subscriptionId = await findingId(page, RECURRING_INSIGHT);
   await page.getByRole("button", { name: "Select multiple" }).click();
 
-  const dining = page.getByRole("checkbox", {
-    name: "Select Spend less on Dining",
+  const habit = page.getByRole("checkbox", {
+    name: `Select ${HABIT_INSIGHT}`,
   });
   const subscription = page.getByRole("checkbox", {
-    name: "Select Decide whether Google Workspace is worth it",
+    name: `Select ${RECURRING_INSIGHT}`,
   });
-  await expect(dining).toBeVisible();
+  await expect(habit).toBeVisible();
   await expect(subscription).toBeVisible();
-  await dining.check();
+  await habit.check();
   await subscription.check();
   await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
   await expect(
@@ -201,10 +227,7 @@ test("bulk insight selection applies one action to the exact checked findings", 
   await apply.click();
 
   await expect.poll(() => requestBody).toEqual({
-    finding_ids: [
-      DEMO_IDS.insights.weeklyDining,
-      DEMO_IDS.insights.subscriptionExpensive,
-    ],
+    finding_ids: [habitId, subscriptionId],
     action: "report_incorrect",
     reason_code: "wrong_interpretation",
   });
@@ -219,9 +242,9 @@ test("bulk selection keeps checkboxes in the card corner and resets cleanly", as
   await start.focus();
   await page.keyboard.press("Enter");
 
-  const card = insightCard(page, "Spend less on Dining");
+  const card = insightCard(page, HABIT_INSIGHT);
   const checkbox = card.getByRole("checkbox", {
-    name: "Select Spend less on Dining",
+    name: `Select ${HABIT_INSIGHT}`,
   });
   const firstCheckbox = page.locator("[data-insight-select]").first();
   const [cardBox, checkboxBox] = await Promise.all([
@@ -256,14 +279,14 @@ test("bulk selection keeps checkboxes in the card corner and resets cleanly", as
   );
 
   await start.click();
-  await card.getByRole("heading", { name: "Spend less on Dining" }).click();
+  await card.getByRole("heading", { name: HABIT_INSIGHT }).click();
   await expect(checkbox).toBeChecked();
   await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(checkbox).toBeHidden();
   await expect(start).toBeFocused();
   await expect(
-    card.getByLabel("Actions for Spend less on Dining"),
+    card.getByLabel(`Actions for ${HABIT_INSIGHT}`),
   ).toBeVisible();
   await expect(page.locator("main[data-bulk-insights]")).not.toHaveAttribute(
     "data-insight-selection-mode",
@@ -274,39 +297,51 @@ test("bulk selection keeps checkboxes in the card corner and resets cleanly", as
 test("archived insights can be restored together without losing the archive view", async ({
   page,
 }) => {
-  let requestBody;
-  await page.route("**/api/v1/insights/batch-action", async (route) => {
-    requestBody = route.request().postDataJSON();
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ updated: true, updated_count: 2 }),
-    });
-  });
+  await page.goto("/insights");
+  const archivedIds = [
+    await findingId(page, HABIT_INSIGHT),
+    await findingId(page, DUPLICATE_INSIGHT),
+  ];
+  expect(
+    await batchInsightAction(page, {
+      finding_ids: archivedIds,
+      action: "archive",
+    }),
+  ).toBe(200);
 
-  await page.goto("/insights?view=archive");
-  await page.getByRole("button", { name: "Select multiple" }).click();
-  await page
-    .getByRole("checkbox", { name: "Select Spend less on Dining" })
-    .check();
-  await page
-    .getByRole("checkbox", {
-      name: "Select Check whether you need both Apple subscriptions",
-    })
-    .check();
+  try {
+    await page.goto("/insights?view=archive");
+    await page.getByRole("button", { name: "Select multiple" }).click();
+    await page
+      .getByRole("checkbox", { name: `Select ${HABIT_INSIGHT}` })
+      .check();
+    await page
+      .getByRole("checkbox", { name: `Select ${DUPLICATE_INSIGHT}` })
+      .check();
 
-  const action = page.locator("[data-insight-bulk-action]");
-  await expect(action.locator('option[value="archive"]')).toHaveCount(0);
-  await expect(action.locator('option[value="ignore"]')).toHaveCount(0);
-  await action.selectOption("restore");
-  await page.locator("[data-insight-bulk-apply]").click();
+    const action = page.locator("[data-insight-bulk-action]");
+    await expect(action.locator('option[value="archive"]')).toHaveCount(0);
+    await expect(action.locator('option[value="ignore"]')).toHaveCount(0);
+    await action.selectOption("restore");
+    const [request, response] = await Promise.all([
+      page.waitForRequest("**/api/v1/insights/batch-action"),
+      page.waitForResponse("**/api/v1/insights/batch-action"),
+      page.locator("[data-insight-bulk-apply]").click(),
+    ]);
 
-  await expect.poll(() => requestBody).toEqual({
-    finding_ids: [
-      "ins_week_archive_001",
-      "ins_sub_archive_001",
-    ],
-    action: "restore",
-  });
-  await expect(page).toHaveURL(/\/insights\?view=archive$/);
+    const requestBody = request.postDataJSON();
+    expect(requestBody.action).toBe("restore");
+    expect([...requestBody.finding_ids].sort()).toEqual(
+      [...archivedIds].sort(),
+    );
+    expect(response.ok()).toBe(true);
+    await page.waitForURL(/\/insights\?view=archive$/);
+    await expect(page.locator("[data-insight-card]")).toHaveCount(0);
+  } finally {
+    // Leave both findings active for later specs even if a step failed.
+    await batchInsightAction(page, {
+      finding_ids: archivedIds,
+      action: "restore",
+    }).catch(() => {});
+  }
 });

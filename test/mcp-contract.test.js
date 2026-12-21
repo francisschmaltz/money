@@ -668,7 +668,7 @@ test("input schemas apply defaults, bounds, strict keys, and range ordering", ()
   });
   assert.deepEqual(parseFinanceToolInput("list_transactions", {}), {
     status: "all",
-    limit: 20,
+    limit: 10,
   });
   assert.equal(
     parseFinanceToolInput("list_recurring_payments", {
@@ -922,7 +922,7 @@ test("v2 inputs reject legacy units, excess precision, missing currency, and uns
       max_amount_minor: 1_000,
       currency: "USD",
       status: "all",
-      limit: 20,
+      limit: 10,
     },
   );
 });

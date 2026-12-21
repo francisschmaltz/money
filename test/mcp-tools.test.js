@@ -17,10 +17,11 @@ import {
   registerFinanceTools,
 } from "../app/mcp/index.js";
 import { createFinanceService } from "../app/services/financeService.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { demoServices } from "./support/demo.js";
 
 const NOW = new Date("2026-07-27T01:02:03.000Z");
+// Every test here only reads, so they share one seeded demo runtime.
+const demo = await demoServices(test);
 
 function fixtureData(toolName, input) {
   switch (toolName) {
@@ -221,7 +222,7 @@ function makeFinanceService(overrides = {}) {
 
 function captureRegisteredTools(
   financeService = makeFinanceService(),
-  planningService = createDemoPlanningService(),
+  planningService = demo.planningService,
 ) {
   const tools = new Map();
   const server = {
@@ -434,6 +435,59 @@ test("list accounts returns rows and pagination without household summaries", as
   ]) {
     assert.equal(Object.hasOwn(data, omitted), false, omitted);
   }
+});
+
+test("the account summary counts grouped accounts", async () => {
+  const [account] = fixtureData("list_accounts", {}).accounts;
+  const financeService = makeFinanceService({
+    async listAccounts() {
+      return {
+        data: {
+          groups: [
+            { key: "cash", accounts: [account, { ...account, id: "account_2" }] },
+          ],
+          account_count: 2,
+        },
+        data_as_of: NOW,
+      };
+    },
+  });
+  const result = await captureRegisteredTools(financeService)
+    .get("list_accounts")
+    .callback({});
+
+  assert.match(result.content[0].text, /^2 accounts returned\./);
+});
+
+test("a page too large for one envelope comes back smaller, never as an error", async () => {
+  const limits = [];
+  const service = makeFinanceService({
+    async listTransactions(input) {
+      limits.push(input.limit);
+      return {
+        data: {
+          transactions: Array.from({ length: input.limit }, (_, index) => ({
+            id: `transaction_${index}`,
+            date: "2026-07-26",
+            merchant: "x".repeat(2_000),
+            amount: { amount_minor: -100, currency: "USD" },
+          })),
+          page_info: { has_more: true, next_cursor: "cursor_next" },
+        },
+        data_as_of: NOW,
+      };
+    },
+  });
+
+  const result = await captureRegisteredTools(service)
+    .get("list_transactions")
+    .callback({ limit: 25 });
+
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(limits, [25, 12, 6]);
+  assert.equal(result.structuredContent.data.transactions.length, 6);
+  assert.equal(result.structuredContent.data.page_info.has_more, true);
+  assert.equal(result.structuredContent.warnings.at(-1).code, "page_reduced");
 });
 
 test("passes parsed defaults and filters to the matching service method", async () => {
@@ -905,7 +959,7 @@ test("accepts every real FinanceService wrapper and translates MCP filters", asy
     endOn: "2026-07-27",
     includePending: false,
     status: "posted",
-    limit: 20,
+    limit: 10,
   });
   assert.deepEqual(
     transactionResult.structuredContent.data.transactions.map(
@@ -933,7 +987,7 @@ test("accepts every real FinanceService wrapper and translates MCP filters", asy
 });
 
 test("the complete demo dataset satisfies every native card contract", async () => {
-  const tools = captureRegisteredTools(createDemoFinanceService());
+  const tools = captureRegisteredTools(demo.financeService);
 
   for (const [toolName, { callback }] of tools) {
     const result = await callback(
@@ -967,7 +1021,7 @@ test("the complete demo dataset satisfies every native card contract", async () 
   );
   assert.doesNotMatch(
     JSON.stringify(creditScores.structuredContent.data),
-    /Demo User|Household member|@/,
+    /Demo User|Alex Demo|@/,
   );
   assert.match(
     FINANCE_MCP_INSTRUCTIONS,

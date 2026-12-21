@@ -237,7 +237,9 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness ? `Balances through ${new Date(freshness).toLocaleString()}` : "Family plan",
+      meta: typeof freshnessLabel !== "undefined" && freshnessLabel
+        ? freshnessLabel
+        : freshness ? `Updated ${timeAgo(freshness)}` : "Family plan",
       pageTitle,
       actionLabel: "View accounts",
       actionHref: "/accounts",
@@ -255,22 +257,24 @@
     </dl>
 
     <% if (alerts.length) { %>
-      <section class="plan-alerts" aria-label="Planning alerts">
-        <% alerts.forEach((alert) => { %>
-          <article class="plan-alert">
-            <i class="ph ph-warning-circle" aria-hidden="true"></i>
-            <div><strong><%= alert.code.replaceAll("_", " ") %></strong><p><%= alert.message %></p></div>
-          </article>
-        <% }) %>
+      <section class="plan-alerts" aria-labelledby="plan-alerts-heading">
+        <i class="ph ph-warning-circle" aria-hidden="true"></i>
+        <div>
+          <h2 id="plan-alerts-heading"><%= alerts.length === 1 ? "Needs attention" : `${alerts.length} things need attention` %></h2>
+          <ul>
+            <% alerts.forEach((alert) => { %>
+              <li><%= alert.message %></li>
+            <% }) %>
+          </ul>
+        </div>
       </section>
     <% } %>
 
     <section id="obligations" class="card recurring-card plan-section" aria-labelledby="obligations-heading">
       <div class="section-heading">
         <div>
-          <p class="card-kicker">Committed housing and debt</p>
           <h2 id="obligations-heading">Obligations</h2>
-          <p class="obligations-heading-copy">Outside Spending, but reserved in Safe to Spend.</p>
+          <p class="obligations-heading-copy">Housing and debt payments. Reserved in Safe to Spend and kept out of Spending.</p>
         </div>
         <p class="card-kicker"><%= obligationItems.length %> active</p>
       </div>
@@ -312,7 +316,7 @@
 
     <section id="goals" class="plan-section" aria-labelledby="goals-heading">
       <div class="section-heading">
-        <div><p class="card-kicker">Shared household</p><h2 id="goals-heading">Goals</h2></div>
+        <div><h2 id="goals-heading">Goals</h2></div>
         <div class="goal-section__actions">
           <p><%= goals.length %> active</p>
           <button
@@ -335,7 +339,7 @@
                 <p>
                   <%= goalPurposeLabel(goal.purpose) %> ·
                   <% if (goal.target_on) { %>
-                    Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= goal.target_on %></time>
+                    Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= formatDate(goal.target_on) %></time>
                   <% } else { %>
                     No target date
                   <% } %>
@@ -353,10 +357,20 @@
             >
               <span style="width: <%= Math.min(100, goal.progress_basis_points / 100) %>%"></span>
             </div>
-            <div class="goal-card__money">
-              <strong><%= formatMoney(goal.funded) %></strong>
-              <span>of <%= formatMoney({ amount_minor: goal.target_amount_minor, currency: goal.currency_code }) %></span>
-            </div>
+            <dl class="goal-card__figures" aria-label="<%= goal.name %> funding">
+              <div><dt>Funded</dt><dd><%= formatMoney(goal.funded) %></dd></div>
+              <div><dt>Still needed</dt><dd><%= formatMoney(goal.shortfall) %></dd></div>
+              <div><dt>Target</dt><dd><%= formatMoney({ amount_minor: goal.target_amount_minor, currency: goal.currency_code }) %></dd></div>
+            </dl>
+            <p class="goal-card__schedule">
+              <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+              <% if (schedule) { %>
+                <%= formatMoney({ amount_minor: schedule.amount_minor, currency: goal.currency_code }) %>
+                <%= schedule.cadence === "biweekly_friday" ? "every other Friday" : `monthly on day ${schedule.monthly_day}` %><%= schedule.status === "paused" ? " · paused" : "" %>
+              <% } else { %>
+                No automatic funding
+              <% } %>
+            </p>
             <dl class="goal-plan-summary" aria-label="<%= goal.name %> spending plan">
               <div><dt>Planned</dt><dd><%= formatMoney(goalPlanned(goal)) %></dd></div>
               <div><dt>Actual</dt><dd><%= formatMoney(goalActual(goal)) %></dd></div>
@@ -374,24 +388,12 @@
             <% } %>
             <dl class="goal-composition">
               <div><dt>Cash</dt><dd><%= formatMoney(goal.cash_earmarked) %></dd></div>
-              <div><dt>Brokerage earmark</dt><dd><%= formatMoney(goal.brokerage_earmarked) %></dd></div>
-              <div><dt>Brokerage backed now</dt><dd><%= formatMoney(goal.brokerage_backed) %></dd></div>
+              <div><dt>Brokerage</dt><dd><%= formatMoney(goal.brokerage_earmarked) %></dd></div>
+              <div><dt>Backed now</dt><dd><%= formatMoney(goal.brokerage_backed) %></dd></div>
               <div><dt>Spent</dt><dd><%= formatMoney(goal.spent || { amount_minor: 0, currency: goal.currency_code }) %></dd></div>
-              <div><dt>Still needed</dt><dd><%= formatMoney(goal.shortfall) %></dd></div>
               <% if (unfundedSpend.amount_minor > 0) { %>
                 <div class="goal-composition__warning"><dt>Unfunded spending</dt><dd><%= formatMoney(unfundedSpend) %></dd></div>
               <% } %>
-              <div class="goal-composition__schedule">
-                <dt>Automatic funding</dt>
-                <dd>
-                  <% if (schedule) { %>
-                    <%= formatMoney({ amount_minor: schedule.amount_minor, currency: goal.currency_code }) %>
-                    <%= schedule.cadence === "biweekly_friday" ? "every other Friday" : `monthly on day ${schedule.monthly_day}` %><%= schedule.status === "paused" ? " · paused" : "" %>
-                  <% } else { %>
-                    Not set
-                  <% } %>
-                </dd>
-              </div>
             </dl>
 
             <div class="goal-card__actions">
@@ -427,7 +429,6 @@
             <div class="plan-dialog__surface">
               <header class="plan-dialog__heading">
                 <div>
-                  <p class="card-kicker">Goal settings</p>
                   <h3 id="goal-edit-dialog-title-<%= goalIndex %>">Edit <%= goal.name %></h3>
                 </div>
                 <button class="icon-button" type="button" data-goal-dialog-close aria-label="Close edit goal">
@@ -521,7 +522,6 @@
             >
               <header class="plan-dialog__heading">
                 <div>
-                  <p class="card-kicker">Goal funding</p>
                   <h3 id="goal-allocate-dialog-title-<%= goalIndex %>">Fund <%= goal.name %></h3>
                 </div>
                 <button class="icon-button" type="button" data-goal-dialog-close aria-label="Close goal funding">
@@ -567,7 +567,6 @@
         <form class="plan-dialog__surface" data-plan-form data-endpoint="/api/v1/plan/goals" data-method="POST">
           <header class="plan-dialog__heading">
             <div>
-              <p class="card-kicker">Shared household</p>
               <h3 id="goal-create-dialog-title">New goal</h3>
             </div>
             <button class="icon-button" type="button" data-goal-dialog-close aria-label="Close new goal">
@@ -651,13 +650,13 @@
     <section id="budget" class="card plan-section budget-board" aria-labelledby="budget-heading">
       <div class="card-heading">
         <h2 id="budget-heading">Budget</h2>
-        <a class="button button--secondary" href="<%= editBudget ? budgetViewHref : budgetEditHref %>"><i class="ph ph-<%= editBudget ? 'check' : 'pencil-simple' %>"></i> <%= editBudget ? "Done" : "Edit budget" %></a>
+        <a class="button button--secondary" href="<%= editBudget ? budgetViewHref : budgetEditHref %>"><i class="ph <%= editBudget ? 'ph-check' : 'ph-pencil-simple' %>"></i> <%= editBudget ? "Done" : "Edit budget" %></a>
       </div>
       <div class="budget-summary" aria-label="Budget cash flow summary">
         <article>
-          <span>90-day monthly income</span>
+          <span>Monthly income</span>
           <strong><%= formatMoney(budget.average_monthly_income) %></strong>
-          <small>Previous 4 completed months</small>
+          <small><%= budget.income_category_ids?.length ? "Average of the last 3 full months" : "Choose income categories in Edit budget" %></small>
         </article>
         <article>
           <span>Estimated leftover</span>
@@ -795,12 +794,35 @@
     </section>
 
     <section class="card plan-section" aria-labelledby="history-heading">
-      <div class="card-heading"><div><p class="card-kicker">Append-only</p><h2 id="history-heading">Allocation and plan history</h2></div></div>
+      <div class="card-heading"><div><h2 id="history-heading">Allocation and plan history</h2></div></div>
+      <%
+        const historyLabels = {
+          "goal.created": "Goal created",
+          "goal.updated": "Goal edited",
+          "goal.finished": "Goal finished",
+          "goal.allocation_added": "Money set aside for a goal",
+          "goal.allocation_released": "Money released from a goal",
+          "goal.schedule_created": "Goal schedule added",
+          "goal.schedule_updated": "Goal schedule changed",
+          "goal.reactivated_after_spend_reversal": "Goal reopened after a refund",
+          "budget.standing_set": "Standing budget set",
+          "budget.default_set": "Default budget set",
+          "budget.month_set": "Monthly budget set",
+          "budget.standing_removed": "Budget removed",
+          "budget.income_categories_set": "Income categories changed",
+        };
+        const historyActors = { member: "You", worker: "Automatic", openwebui: "Open WebUI" };
+        const historyLabel = (type) => {
+          if (historyLabels[type]) return historyLabels[type];
+          const words = String(type).replace(/[._]+/g, " ").trim();
+          return words.charAt(0).toUpperCase() + words.slice(1);
+        };
+      %>
       <div class="plan-history">
         <% auditEvents.slice(0, 12).forEach((event) => { %>
-          <div><i class="ph ph-clock-counter-clockwise"></i><span><strong><%= event.event_type.replaceAll(".", " ") %></strong><small><%= event.actor_type %> · <%= new Date(event.created_at).toLocaleString() %></small></span></div>
+          <div><i class="ph ph-clock-counter-clockwise"></i><span><strong><%= historyLabel(event.event_type) %></strong><small><%= historyActors[event.actor_type] ?? event.actor_type %> · <%= timeAgo(event.created_at) %></small></span></div>
         <% }) %>
-        <% if (!auditEvents.length) { %><p class="card-note">Plan changes will appear here. Unlike your memory, this log does not get creative.</p><% } %>
+        <% if (!auditEvents.length) { %><p class="card-note">Plan changes show up here.</p><% } %>
       </div>
     </section>
   </main>

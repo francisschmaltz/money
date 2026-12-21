@@ -40,18 +40,15 @@ test("head validates server appearance and paints it before themed assets", asyn
     system,
     /name="theme-color" content="#111111" media="\(prefers-color-scheme: dark\)"/,
   );
-  assert.ok(
-    system.indexOf('/js/theme.js?v=1') <
-      system.indexOf('/vendor/chart/chart.umd.js'),
-  );
-  assert.match(system, /\/css\/money\.css\?v=38/);
-  assert.match(system, /\/js\/charts\.js\?v=7/);
-  assert.match(system, /\/js\/money\.js\?v=34/);
   const transactions = await renderPartial("head", {
     appearancePreference: "system",
     pageTitle: "Transactions",
   });
-  assert.match(transactions, /\/js\/transactions\.js\?v=4/);
+  assert.ok(
+    transactions.indexOf("/js/theme.js") <
+      transactions.indexOf("/vendor/chart/chart.umd.js"),
+  );
+  assert.match(transactions, /\/js\/transactions\.js/);
 
   const dark = await renderPartial("head", {
     appearancePreference: "dark",
@@ -103,7 +100,7 @@ test("theme tokens preserve light values and define the charcoal dark palette", 
   assert.match(css, /--surface:\s*light-dark\(#ffffff, #191919\)/);
   assert.match(css, /--surface-muted:\s*light-dark\(#f1f1f1, #232323\)/);
   assert.match(css, /--ink:\s*light-dark\(#171717, #f4f4f4\)/);
-  assert.match(css, /--ink-soft:\s*light-dark\(#626262, #b8b8b8\)/);
+  assert.match(css, /--ink-soft:\s*light-dark\(#4d4d4d, #c4c4c4\)/);
   assert.match(css, /--line:\s*light-dark\(#e3e3e3, #303030\)/);
   for (const token of [
     "chart-axis",

@@ -1,3 +1,5 @@
+import { dateTimeFormat } from "../intl.js";
+import { badRequest } from "../httpError.js";
 import { inferBalanceGroup, money, shiftDateOnly } from "./analytics.js";
 
 const SUPPORTED_SOURCES = new Set(["cash", "brokerage"]);
@@ -12,8 +14,35 @@ const EXPECTED_BILL_CADENCES = new Set([
 ]);
 const EXPECTED_BILL_WINDOW_DAYS = 30;
 
+/**
+ * The workspace's local wall-clock time as a Date whose UTC fields read as
+ * that local time, so UTC-based calendar math lands on the household's day.
+ */
+export function workspaceWallClock(value = new Date(), timeZone = "America/Los_Angeles") {
+  const parts = dateTimeFormat("en-CA", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(value);
+  const part = (type) => Number(parts.find((entry) => entry.type === type)?.value);
+  return new Date(Date.UTC(
+    part("year"),
+    part("month") - 1,
+    part("day"),
+    part("hour"),
+    part("minute"),
+    part("second"),
+    value.getUTCMilliseconds(),
+  ));
+}
+
 export function workspaceDate(value = new Date(), timeZone = "America/Los_Angeles") {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = dateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",
@@ -26,7 +55,7 @@ export function workspaceDate(value = new Date(), timeZone = "America/Los_Angele
 export function monthStart(value) {
   const normalized = String(value).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
-    throw new TypeError("Expected an ISO date.");
+    throw badRequest("Expected an ISO date.");
   }
   return `${normalized.slice(0, 7)}-01`;
 }
@@ -61,7 +90,7 @@ export function nextBiweeklyFridayDueOn(afterOn, anchorOn) {
 export function assertFridayAnchor(value) {
   const anchor = value instanceof Date ? value : parseDate(value);
   if (anchor.getUTCDay() !== 5) {
-    throw new TypeError("Biweekly schedule anchors must be Fridays.");
+    throw badRequest("Biweekly schedule anchors must be Fridays.");
   }
   return String(
     value instanceof Date ? value.toISOString() : value,
@@ -75,7 +104,7 @@ export function nextScheduleDueOn(schedule, afterOn) {
   if (schedule.cadence === "biweekly_friday") {
     return nextBiweeklyFridayDueOn(afterOn, schedule.anchor_on);
   }
-  throw new TypeError("Unsupported goal schedule cadence.");
+  throw badRequest("Unsupported goal schedule cadence.");
 }
 
 export function projectExpectedBills({
@@ -85,9 +114,9 @@ export function projectExpectedBills({
   windowDays = EXPECTED_BILL_WINDOW_DAYS,
 } = {}) {
   const asOfOn = validDateOnly(asOf);
-  if (!asOfOn) throw new TypeError("asOf must be an ISO date.");
+  if (!asOfOn) throw badRequest("asOf must be an ISO date.");
   if (!Number.isInteger(windowDays) || windowDays < 0 || windowDays > 366) {
-    throw new TypeError("windowDays must be an integer from 0 to 366.");
+    throw badRequest("windowDays must be an integer from 0 to 366.");
   }
   const throughOn = shiftDateOnly(asOfOn, windowDays);
   let amountMinor = 0;
@@ -1101,7 +1130,7 @@ function normalizeGoal(goal) {
   const allocation = Object.fromEntries(
     (goal.allocations ?? []).map((entry) => {
       if (!SUPPORTED_SOURCES.has(entry.source)) {
-        throw new TypeError("Unsupported goal allocation source.");
+        throw badRequest("Unsupported goal allocation source.");
       }
       return [entry.source, Number(entry.amount_minor)];
     }),
@@ -1109,7 +1138,7 @@ function normalizeGoal(goal) {
   const spending = Object.fromEntries(
     (goal.spending ?? []).map((entry) => {
       if (!SUPPORTED_SOURCES.has(entry.source)) {
-        throw new TypeError("Unsupported goal spending source.");
+        throw badRequest("Unsupported goal spending source.");
       }
       return [entry.source, Number(entry.amount_minor)];
     }),
@@ -1120,7 +1149,7 @@ function normalizeGoal(goal) {
   const recordedAllocation = Object.fromEntries(
     (goal.recorded_allocations ?? []).map((entry) => {
       if (!SUPPORTED_SOURCES.has(entry.source)) {
-        throw new TypeError("Unsupported goal allocation source.");
+        throw badRequest("Unsupported goal allocation source.");
       }
       return [entry.source, Number(entry.amount_minor)];
     }),
@@ -1143,7 +1172,7 @@ function normalizeGoal(goal) {
     ],
   ]) {
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new TypeError(`Goal ${label} cannot be negative.`);
+      throw badRequest(`Goal ${label} cannot be negative.`);
     }
   }
   const remainingFunding = remainingGoalFunding({
@@ -1273,7 +1302,7 @@ function allocateProRata(goals, brokerageValue, totalEarmarks) {
 
 function parseDate(value) {
   const date = new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`);
-  if (!Number.isFinite(date.getTime())) throw new TypeError("Invalid date.");
+  if (!Number.isFinite(date.getTime())) throw badRequest("Invalid date.");
   return date;
 }
 
@@ -1293,13 +1322,13 @@ function validDateOnly(value) {
 function advanceRecurringDate(value, cadence) {
   if (cadence === "weekly") return shiftDateOnly(value, 7);
   if (cadence === "biweekly") return shiftDateOnly(value, 14);
-  throw new TypeError("Unsupported recurring cadence.");
+  throw badRequest("Unsupported recurring cadence.");
 }
 
 function boundedDay(value) {
   const day = Number(value);
   if (!Number.isInteger(day) || day < 1 || day > 31) {
-    throw new TypeError("monthly_day must be an integer from 1 to 31.");
+    throw badRequest("monthly_day must be an integer from 1 to 31.");
   }
   return day;
 }

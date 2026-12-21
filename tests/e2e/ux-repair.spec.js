@@ -185,7 +185,16 @@ test.describe("@ux-stress Money UX repair", () => {
         const expectedErrorResponse =
           activePath.startsWith("/error") &&
           /Failed to load resource.*503/i.test(message.text());
-        if (message.type() === "error" && !expectedErrorResponse) {
+        // The Calibre host allows only the production origin, so a local
+        // server falls back to the system font; that is not an app error.
+        const fontHostBlocked =
+          /fonts\.yaboiii\.com/.test(message.text()) ||
+          (message.location()?.url ?? "").startsWith("https://fonts.yaboiii.com");
+        if (
+          message.type() === "error" &&
+          !expectedErrorResponse &&
+          !fontHostBlocked
+        ) {
           errors.push(message.text());
         }
       });
@@ -283,7 +292,10 @@ test.describe("@ux-stress Money UX repair", () => {
           applyLeft: applyBounds.left,
           tabOrder,
           controls: controls.map((control) => {
-            const controlBounds = control.getBoundingClientRect();
+            const controlBounds = (
+              control.closest(".transaction-filter__search-control") ??
+              control
+            ).getBoundingClientRect();
             return {
               name:
                 control.getAttribute("name") ||
@@ -323,9 +335,9 @@ test.describe("@ux-stress Money UX repair", () => {
           `${control.name} escaped the filter at ${width}px`,
         ).toBeLessThanOrEqual(metrics.right + 1);
         expect(
-          control.height,
-          `${control.name} is too small at ${width}px`,
-        ).toBeGreaterThanOrEqual(43);
+          Math.round(control.height),
+          `${control.name} is off the control size at ${width}px`,
+        ).toBe(28);
       }
 
       if (width >= 641) {
@@ -339,7 +351,7 @@ test.describe("@ux-stress Money UX repair", () => {
     }
   });
 
-  test("header search keeps its shortcut on desktop and becomes a 44px mobile target", async ({
+  test("header search keeps its shortcut on desktop and becomes an icon button on mobile", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 800 });
@@ -368,8 +380,8 @@ test.describe("@ux-stress Money UX repair", () => {
       };
     });
     const desktopGeometry = await geometry();
-    expect(desktopGeometry.width).toBeGreaterThan(44);
-    expect(desktopGeometry.height).toBe(44);
+    expect(desktopGeometry.width).toBeGreaterThan(28);
+    expect(desktopGeometry.height).toBe(28);
     expect(desktopGeometry.shortcutDisplay).not.toBe("none");
     expect(desktopGeometry.childrenContained).toBe(true);
     await search.hover();
@@ -379,8 +391,8 @@ test.describe("@ux-stress Money UX repair", () => {
 
     await page.setViewportSize({ width: 390, height: 800 });
     const mobileGeometry = await geometry();
-    expect(mobileGeometry.width).toBe(44);
-    expect(mobileGeometry.height).toBe(44);
+    expect(mobileGeometry.width).toBe(28);
+    expect(mobileGeometry.height).toBe(28);
     expect(mobileGeometry.shortcutDisplay).toBe("none");
     expect(mobileGeometry.childrenContained).toBe(true);
   });
@@ -447,10 +459,13 @@ test.describe("@ux-stress Money UX repair", () => {
     await expect(merchantGroup).toBeVisible();
     for (const control of [categoryGroup, merchantGroup]) {
       expect(
-        await control.evaluate(
-          (element) => element.getBoundingClientRect().height,
+        await control.evaluate((element) =>
+          Math.round(
+            element.closest(".spending-group-control").getBoundingClientRect()
+              .height,
+          ),
         ),
-      ).toBeGreaterThanOrEqual(43);
+      ).toBe(28);
     }
 
     await merchantGroup.click();
@@ -504,10 +519,10 @@ test.describe("@ux-stress Money UX repair", () => {
     );
     await expect(resetControl).toBeVisible();
     expect(
-      await resetControl.evaluate(
-        (element) => element.getBoundingClientRect().height,
+      await resetControl.evaluate((element) =>
+        Math.round(element.getBoundingClientRect().height),
       ),
-    ).toBeGreaterThanOrEqual(43);
+    ).toBe(28);
     expect(new URL(page.url()).searchParams.has("q")).toBe(false);
 
     await page.goBack();
@@ -591,7 +606,10 @@ test.describe("@ux-stress Money UX repair", () => {
     );
 
     await expect(
-      page.locator(".transaction-row").filter({ hasText: "Acme Payroll" }),
+      page
+        .locator(".transaction-row")
+        .filter({ hasText: "Acme Payroll" })
+        .first(),
     ).toBeVisible();
     const spendingCard = page.locator(".spending-detail-card");
     const emptyState = spendingCard.locator("[data-spending-empty]");
@@ -606,7 +624,10 @@ test.describe("@ux-stress Money UX repair", () => {
   test("missing Chart.js keeps numeric summaries and renders an explicit fallback on every chart surface", async ({
     page,
   }) => {
-    await page.route("**/vendor/chart/chart.umd.js", (route) => route.abort());
+    // Assets carry a ?v= fingerprint, so match the path with any query.
+    await page.route(/\/vendor\/chart\/chart\.umd\.js(?:\?|$)/, (route) =>
+      route.abort(),
+    );
     for (const { path, summary } of [
       {
         path: "/transactions?period=90",
@@ -633,7 +654,7 @@ test.describe("@ux-stress Money UX repair", () => {
     }
   });
 
-  test("portfolio timeframe is compact on desktop and scrollable with 44px targets on mobile", async ({
+  test("portfolio timeframe keeps one compact size and fits on mobile", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 900 });
@@ -674,7 +695,9 @@ test.describe("@ux-stress Money UX repair", () => {
       const controlBounds = control.getBoundingClientRect();
       const activeBounds = activeOption.getBoundingClientRect();
       return {
-        overflowX: getComputedStyle(control).overflowX,
+        contained:
+          controlBounds.left >= 0 &&
+          controlBounds.right <= document.documentElement.clientWidth,
         optionHeights: [...control.querySelectorAll("a")].map(
           (option) => option.getBoundingClientRect().height,
         ),
@@ -683,8 +706,12 @@ test.describe("@ux-stress Money UX repair", () => {
           activeBounds.right <= controlBounds.right + 1,
       };
     });
-    expect(["auto", "scroll"]).toContain(geometry.overflowX);
-    expect(geometry.optionHeights.every((height) => height >= 44)).toBe(true);
+    expect(geometry.contained).toBe(true);
+    expect(
+      geometry.optionHeights.every(
+        (height) => height === desktopGeometry.optionHeight,
+      ),
+    ).toBe(true);
     expect(geometry.activeVisible).toBe(true);
 
     await timeframe.getByRole("link", { name: "1M" }).click();
@@ -704,7 +731,7 @@ test.describe("@ux-stress Money UX repair", () => {
     await page.setViewportSize({ width: 320, height: 700 });
     await gotoSettled(page, "/accounts");
 
-    const row = page.locator('[data-account-id="account_stress_long"]');
+    const row = page.locator('[data-account-id="account_demo_stress"]');
     await expect(row).toContainText(
       "Joint household expenses and reimbursements checking",
     );
@@ -748,8 +775,16 @@ test.describe("@ux-stress Money UX repair", () => {
     await gotoSettled(page, "/accounts");
 
     const menus = page.locator("[data-account-actions]");
-    const first = menus.nth(0);
-    const second = menus.nth(1);
+    const first = menus.filter({
+      has: page.locator(
+        '[data-account-actions-trigger="account_demo_checking"]',
+      ),
+    });
+    const second = menus.filter({
+      has: page.locator(
+        '[data-account-actions-trigger="account_demo_savings"]',
+      ),
+    });
     const firstTrigger = first.locator(
       "[data-account-actions-trigger]",
     );
@@ -779,7 +814,7 @@ test.describe("@ux-stress Money UX repair", () => {
     );
     await expect(
       first.getByRole("link", { name: "Settings" }),
-    ).toHaveAttribute("href", "/settings#account-account_checking");
+    ).toHaveAttribute("href", "/settings#account-account_demo_checking");
 
     await secondTrigger.click();
     await expect(first).not.toHaveAttribute("open", "");
@@ -806,7 +841,7 @@ test.describe("@ux-stress Money UX repair", () => {
     await expect(firstTrigger).toBeFocused();
     await expect(
       page.locator(
-        '[data-account-display-name="account_checking"]',
+        '[data-account-display-name="account_demo_checking"]',
       ),
     ).toHaveText("Shared spending");
   });
@@ -968,7 +1003,7 @@ test.describe("@ux-stress Money UX repair", () => {
 
     await gotoVisual(page, "/accounts");
     await expect(
-      page.locator('[data-account-id="account_stress_long"]').locator(".."),
+      page.locator('[data-account-id="account_demo_stress"]').locator(".."),
     ).toHaveScreenshot("long-account-mobile.png", {
       animations: "disabled",
       maxDiffPixelRatio: 0.01,
