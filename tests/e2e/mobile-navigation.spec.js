@@ -75,9 +75,10 @@ test.describe("touch screens", () => {
       };
     });
 
+    // Apply sits beside the search field, so it takes the 36px field height.
     expect(reach).toEqual({
       coarse: true,
-      apply: { height: 28, reached: true },
+      apply: { height: 36, reached: true },
       search: { height: 28, reached: true },
       group: { height: 24, reached: true },
     });
