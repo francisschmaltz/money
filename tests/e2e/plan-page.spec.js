@@ -1,5 +1,52 @@
 import { expect, test } from "@playwright/test";
 
+// Calls a JSON write endpoint from the page so it carries the session and
+// CSRF token. Planning writes also need an idempotency key.
+async function apiWrite(page, method, path, body) {
+  return page.evaluate(
+    async ({ method, path, body }) => {
+      const csrfToken =
+        document.querySelector('meta[name="csrf-token"]')?.content || "";
+      const response = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(body),
+      });
+      return {
+        status: response.status,
+        body: await response.json().catch(() => null),
+      };
+    },
+    { method, path, body },
+  );
+}
+
+function planWrite(page, method, path, body) {
+  return apiWrite(page, method, path, {
+    ...body,
+    idempotency_key: `e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  });
+}
+
+function categoryIdFromHref(href) {
+  return new URL(href, "http://money.test").searchParams.get("category");
+}
+
+// The newest Whole Foods Market purchase, which the demo seed annotates.
+async function wholeFoodsTransactionId(page) {
+  await page.goto("/transactions?q=Whole%20Foods");
+  const href = await page
+    .locator(".transaction-row")
+    .filter({ hasText: "Dinner supplies for the family visit" })
+    .getAttribute("href");
+  return new URL(href, page.url()).searchParams.get("transaction");
+}
+
 test("Safe to Spend explains its four-part calculation without overflowing", async ({
   page,
 }) => {
@@ -56,15 +103,14 @@ test("Plan shows a paid obligation and keeps its next payment visible", async ({
   );
   await expect(
     obligations.getByRole("link", { name: "Wells Fargo Auto" }),
-  ).toHaveAttribute("href", "/recurring?item=rec_wells_fargo_auto");
-  await expect(
-    obligations.getByRole("link", { name: /Paid Jul 16, 2026/ }),
-  ).toHaveAttribute(
+  ).toHaveAttribute("href", /^\/recurring\?item=recurring_[\w-]+$/);
+  const paid = obligations.getByRole("link", { name: /Paid Jul 15, 2026/ });
+  await expect(paid).toHaveAttribute(
     "href",
-    "/transactions?transaction=txn_wells_fargo_auto",
+    /^\/transactions\?transaction=txn_[\w-]+$/,
   );
-  await expect(obligations).toContainText("Next Aug 16, 2026");
-  await expect(obligations).toContainText("$1,000.00");
+  await expect(obligations).toContainText("Next Aug 15, 2026");
+  await expect(obligations).toContainText("$412.00");
 
   await page.setViewportSize({ width: 390, height: 844 });
   const width = await obligations.evaluate((element) => ({
@@ -72,160 +118,190 @@ test("Plan shows a paid obligation and keeps its next payment visible", async ({
     client: element.clientWidth,
   }));
   expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
+
+  await paid.click();
+  await expect(
+    page
+      .locator("dialog[open][data-detail-dialog]")
+      .getByRole("heading", { name: "Wells Fargo Auto", level: 2 }),
+  ).toBeVisible();
 });
 
 test("Plan keeps one Safe to Spend card and a fixed, editable budget", async ({
   page,
 }) => {
-  const diningWriteKeys = [];
-  const budgetBatches = [];
-  page.on("request", (request) => {
-    if (
-      request.method() === "PUT" &&
-      request.url().endsWith(
-        "/api/v1/plan/budget/category_dining",
-      )
-    ) {
-      diningWriteKeys.push(
-        request.postDataJSON().idempotency_key,
-      );
-    }
-    if (
-      request.method() === "POST" &&
-      request.url().endsWith("/api/v1/plan/budget/batch")
-    ) {
-      budgetBatches.push(request.postDataJSON());
-    }
-  });
   await page.goto("/plan");
-
-  const planSafeToSpend = page.getByRole("region", {
-    name: "Safe to Spend",
-  });
-  const safeToSpendText = await planSafeToSpend.evaluate((element) =>
-    element.innerText.replace(/\s+/g, " ").trim(),
-  );
-  await expect(planSafeToSpend.getByRole("link")).toHaveCount(0);
-
   const budget = page.getByRole("region", { name: "Budget" });
-  await expect(budget).toContainText("Average monthly income");
-  await expect(budget).toContainText("Estimated leftover");
-  await expect(budget).toContainText("Actual leftover");
-  await expect(budget.getByRole("link", { name: "Airlines" })).toHaveCount(0);
-  await expect(budget.getByRole("columnheader")).toHaveText([
-    "Category",
-    "Planned",
-    "Actual",
-    "Remaining",
-    "Previous month actual",
-  ]);
-  await expect(budget.locator('input[type="month"]')).toHaveCount(0);
-  await expect(budget.getByRole("row").nth(1)).toContainText("Total");
-  await expect(
-    budget.getByRole("link", { name: "Dining" }),
-  ).toHaveAttribute("href", "/transactions?category=category_dining");
-  await expect(budget.getByRole("row", { name: /^Dining / })).toContainText(
-    "over",
+  const diningId = categoryIdFromHref(
+    await budget
+      .getByRole("link", { name: "Dining", exact: true })
+      .getAttribute("href"),
+  );
+  const travelId = categoryIdFromHref(
+    await budget
+      .getByRole("link", { name: "Travel", exact: true })
+      .getAttribute("href"),
   );
 
-  await budget.getByRole("link", { name: /Edit budget/ }).click();
-  const diningInput = page.getByRole("textbox", {
-    name: "Dining planned amount",
+  // The demo categories are flat; give Travel a child so the budget tree
+  // has something to collapse. It is deleted again at the end.
+  const created = await apiWrite(page, "POST", "/api/v1/categories", {
+    name: "Airlines",
+    classification: "flexible",
+    parent_category_id: travelId,
   });
-  await diningInput.fill("451.00");
-  await page
-    .getByRole("row", { name: /^Dining / })
-    .getByRole("button", { name: "Save" })
-    .click();
-  await page.waitForTimeout(450);
-  await page.reload();
-  await expect(diningInput).toHaveValue("451.00");
+  expect(created.status).toBe(201);
+  const airlines = created.body.category;
 
-  await diningInput.fill("450.00");
-  await page
-    .getByRole("row", { name: /^Dining / })
-    .getByRole("button", { name: "Save" })
-    .click();
-  await page.waitForTimeout(450);
-  await page.reload();
-  await expect(diningInput).toHaveValue("450.00");
-  expect(diningWriteKeys).toHaveLength(2);
-  expect(diningWriteKeys[0]).not.toBe(diningWriteKeys[1]);
-
-  await page.getByText("Add budget categories").click();
-  const addBudgetForm = page.locator("[data-budget-batch-form]");
-  const selectBudget = async (name, amount, tracking = "tracked") => {
-    const row = addBudgetForm
-      .locator("[data-budget-add-row]")
-      .filter({ hasText: name });
-    await row.getByRole("checkbox").check();
-    await row.locator("[data-budget-add-amount]").fill(amount);
-    await row
-      .locator("[data-budget-add-tracking]")
-      .selectOption(tracking);
-  };
-  await selectBudget("Car", "300.00");
-  await selectBudget("Home", "500.00");
-  await selectBudget("Airlines", "100.00", "informational");
-  await addBudgetForm
-    .getByRole("button", { name: "Add 3 categories" })
-    .click();
-  expect(budgetBatches).toHaveLength(1);
-  expect(
-    budgetBatches[0].lines.map((line) => line.category_id),
-  ).toEqual([
-    "category_car",
-    "category_home",
-    "category_airlines",
-  ]);
-  expect(new Set(budgetBatches[0].lines.map((line) => line.expected_version))).toEqual(
-    new Set([0]),
-  );
-  await expect(
-    page.getByRole("row", { name: /^Airlines / }),
-  ).toContainText("Informational");
-  await expect(page.getByRole("row", { name: /^Car / })).toBeVisible();
-  const homeRow = page
-    .getByRole("row")
-    .filter({
-      has: page.getByRole("link", { name: "Home", exact: true }),
+  try {
+    const diningWriteKeys = [];
+    const budgetBatches = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "PUT" &&
+        request.url().endsWith(`/api/v1/plan/budget/${diningId}`)
+      ) {
+        diningWriteKeys.push(
+          request.postDataJSON().idempotency_key,
+        );
+      }
+      if (
+        request.method() === "POST" &&
+        request.url().endsWith("/api/v1/plan/budget/batch")
+      ) {
+        budgetBatches.push(request.postDataJSON());
+      }
     });
-  await expect(homeRow).toContainText("allocated");
-  const travelRow = page
-    .getByRole("row")
-    .filter({
-      has: page.getByRole("link", { name: "Travel", exact: true }),
+    await page.reload();
+
+    const planSafeToSpend = page.getByRole("region", {
+      name: "Safe to Spend",
     });
-  await travelRow
-    .getByRole("button", { name: /Collapse Travel child budgets/ })
-    .click();
-  await expect(
-    page.getByRole("row", { name: /^Airlines / }),
-  ).not.toBeVisible();
-  await travelRow
-    .getByRole("button", { name: /Expand Travel child budgets/ })
-    .click();
-  await expect(
-    page.getByRole("row", { name: /^Airlines / }),
-  ).toBeVisible();
+    const safeToSpendText = await planSafeToSpend.evaluate((element) =>
+      element.innerText.replace(/\s+/g, " ").trim(),
+    );
+    await expect(planSafeToSpend.getByRole("link")).toHaveCount(0);
 
-  page.once("dialog", (dialog) => dialog.accept());
-  await page
-    .getByRole("row", { name: /^Airlines / })
-    .getByRole("button", { name: "Remove" })
-    .click();
-  await expect(page.getByRole("row", { name: /^Airlines / })).toHaveCount(0);
+    await expect(budget).toContainText("90-day monthly income");
+    await expect(budget).toContainText("Estimated leftover");
+    await expect(budget).toContainText("Actual leftover");
+    await expect(budget.getByRole("link", { name: "Airlines" })).toHaveCount(0);
+    await expect(budget.getByRole("columnheader")).toHaveText([
+      "Category",
+      "Planned",
+      "Actual",
+      "Remaining",
+      "Previous month actual",
+    ]);
+    await expect(budget.locator('input[type="month"]')).toHaveCount(0);
+    await expect(budget.getByRole("row").nth(1)).toContainText("Total");
+    await expect(
+      budget.getByRole("link", { name: "Dining" }),
+    ).toHaveAttribute("href", `/transactions?category=${diningId}`);
+    await expect(
+      budget.getByRole("row", { name: /^Groceries / }),
+    ).toContainText("over");
 
-  await page.getByRole("link", { name: /Done/ }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Dining planned amount" }),
-  ).toHaveCount(0);
+    await budget.getByRole("link", { name: /Edit budget/ }).click();
+    const diningInput = page.getByRole("textbox", {
+      name: "Dining planned amount",
+    });
+    await diningInput.fill("451.00");
+    await page
+      .getByRole("row", { name: /^Dining / })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await page.waitForTimeout(450);
+    await page.reload();
+    await expect(diningInput).toHaveValue("451.00");
 
-  await page.goto("/");
-  const dashboardSafeToSpendText = await page
-    .getByRole("region", { name: "Safe to Spend" })
-    .evaluate((element) => element.innerText.replace(/\s+/g, " ").trim());
-  expect(dashboardSafeToSpendText).toBe(safeToSpendText);
+    await diningInput.fill("450.00");
+    await page
+      .getByRole("row", { name: /^Dining / })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await page.waitForTimeout(450);
+    await page.reload();
+    await expect(diningInput).toHaveValue("450.00");
+    expect(diningWriteKeys).toHaveLength(2);
+    expect(diningWriteKeys[0]).not.toBe(diningWriteKeys[1]);
+
+    await page.getByText("Add budget categories").click();
+    const addBudgetForm = page.locator("[data-budget-batch-form]");
+    const selectedIds = [];
+    const selectBudget = async (name, amount, tracking = "tracked") => {
+      const row = addBudgetForm
+        .locator("[data-budget-add-row]")
+        .filter({ hasText: name });
+      const toggle = row.getByRole("checkbox");
+      selectedIds.push(await toggle.getAttribute("value"));
+      await toggle.check();
+      await row.locator("[data-budget-add-amount]").fill(amount);
+      await row
+        .locator("[data-budget-add-tracking]")
+        .selectOption(tracking);
+    };
+    await selectBudget("Transportation", "300.00");
+    await selectBudget("Entertainment", "500.00");
+    await selectBudget("Airlines", "100.00", "informational");
+    expect(selectedIds.at(-1)).toBe(airlines.id);
+    await addBudgetForm
+      .getByRole("button", { name: "Add 3 categories" })
+      .click();
+    expect(budgetBatches).toHaveLength(1);
+    expect(
+      budgetBatches[0].lines.map((line) => line.category_id).sort(),
+    ).toEqual([...selectedIds].sort());
+    expect(
+      new Set(budgetBatches[0].lines.map((line) => line.expected_version)),
+    ).toEqual(new Set([0]));
+    await expect(
+      page.getByRole("row", { name: /^Airlines / }),
+    ).toContainText("Informational");
+    await expect(
+      page.getByRole("row", { name: /^Transportation / }),
+    ).toBeVisible();
+    const travelRow = page
+      .getByRole("row")
+      .filter({
+        has: page.getByRole("link", { name: "Travel", exact: true }),
+      });
+    await expect(travelRow).toContainText("allocated");
+    await travelRow
+      .getByRole("button", { name: /Collapse Travel child budgets/ })
+      .click();
+    await expect(
+      page.getByRole("row", { name: /^Airlines / }),
+    ).not.toBeVisible();
+    await travelRow
+      .getByRole("button", { name: /Expand Travel child budgets/ })
+      .click();
+    await expect(
+      page.getByRole("row", { name: /^Airlines / }),
+    ).toBeVisible();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page
+      .getByRole("row", { name: /^Airlines / })
+      .getByRole("button", { name: "Remove" })
+      .click();
+    await expect(page.getByRole("row", { name: /^Airlines / })).toHaveCount(0);
+
+    await page.getByRole("link", { name: /Done/ }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Dining planned amount" }),
+    ).toHaveCount(0);
+
+    await page.goto("/");
+    const dashboardSafeToSpendText = await page
+      .getByRole("region", { name: "Safe to Spend" })
+      .evaluate((element) => element.innerText.replace(/\s+/g, " ").trim());
+    expect(dashboardSafeToSpendText).toBe(safeToSpendText);
+  } finally {
+    await apiWrite(page, "DELETE", `/api/v1/categories/${airlines.id}`, {
+      expected_version: airlines.version,
+    });
+  }
 });
 
 test("Plan reflows budget data without widening the mobile page", async ({
@@ -386,9 +462,13 @@ test("goal summaries use compact actions and modal editing", async ({
   await houseGoal.locator('[data-goal-dialog-open="edit"]').click();
   const editDialog = page.locator('[data-goal-dialog="edit"][open]');
   await expect(editDialog).toBeVisible();
-  const editGoalForm = editDialog.locator(
-    'form[data-endpoint="/api/v1/plan/goals/goal_down_payment"][data-method="PUT"]',
-  );
+  // Goal ids are generated when the demo is seeded; the seed allocates
+  // twice after creating the goal, so the form carries version 3.
+  const editGoalForm = editDialog
+    .locator('form[data-endpoint^="/api/v1/plan/goals/"][data-method="PUT"]')
+    .filter({ has: page.locator('input[name="name"]') });
+  const goalEndpoint = await editGoalForm.getAttribute("data-endpoint");
+  expect(goalEndpoint).toMatch(/^\/api\/v1\/plan\/goals\/goal_[\w-]+$/);
   await expect(editGoalForm.locator('input[name="name"]')).toHaveValue(
     "House down payment",
   );
@@ -399,21 +479,15 @@ test("goal summaries use compact actions and modal editing", async ({
   ).toHaveValue("100000.00");
   await expect(
     editGoalForm.locator('input[name="expected_version"]'),
-  ).toHaveValue("1");
+  ).toHaveValue("3");
   await expect(
     editGoalForm.locator('select[name="purpose"]'),
   ).toHaveValue("home");
-  await expect(editGoalForm).toHaveAttribute(
-    "data-endpoint",
-    "/api/v1/plan/goals/goal_down_payment",
-  );
   await expect(
-    editDialog.locator(
-      'form[data-endpoint="/api/v1/plan/goals/goal_down_payment/schedule"]',
-    ),
+    editDialog.locator(`form[data-endpoint="${goalEndpoint}/schedule"]`),
   ).toHaveCount(1);
   const finishForm = editDialog.locator(
-    'form[data-endpoint="/api/v1/plan/goals/goal_down_payment/finish"][data-method="POST"]',
+    `form[data-endpoint="${goalEndpoint}/finish"][data-method="POST"]`,
   );
   await expect(
     finishForm.getByRole("combobox", {
@@ -435,7 +509,7 @@ test("goal summaries use compact actions and modal editing", async ({
   await expect(allocateDialog).toBeVisible();
   await expect(
     allocateDialog.locator('input[name="expected_version"]'),
-  ).toHaveValue("1");
+  ).toHaveValue("3");
   const fundingSummary = allocateDialog.locator(
     ".plan-dialog__funding-summary",
   );
@@ -451,7 +525,7 @@ test("goal summaries use compact actions and modal editing", async ({
   await expect(fundingSummary).toContainText("$80,000.00");
   await expect(allocateDialog.locator("form")).toHaveAttribute(
     "data-endpoint",
-    "/api/v1/plan/goals/goal_down_payment/allocations",
+    `${goalEndpoint}/allocations`,
   );
   await allocateDialog.getByRole("button", { name: "Cancel" }).click();
   await expect(allocateDialog).not.toBeVisible();
@@ -460,6 +534,50 @@ test("goal summaries use compact actions and modal editing", async ({
 test("finished goals keep over-plan history and learned patterns", async ({
   page,
 }) => {
+  // The seed finishes one vacation goal with nothing spent. A learned
+  // pattern needs three finished goals of one purpose with spending, so
+  // finish three trips that each spent 110% of plan on a seeded flight.
+  await page.goto("/transactions?period=365&q=Delta%20Air%20Lines");
+  const flights = await page
+    .locator(".transaction-row")
+    .evaluateAll((rows) =>
+      rows.map((row) => new URL(row.href).searchParams.get("transaction")),
+    );
+  expect(flights).toHaveLength(3);
+  const trips = ["Spring city break", "Fall foliage trip", "Winter ski trip"];
+  for (const [index, name] of trips.entries()) {
+    const created = await planWrite(page, "POST", "/api/v1/plan/goals", {
+      name,
+      target_amount_minor: 30_000,
+      purpose: "vacation",
+    });
+    expect(created.status).toBe(201);
+    const goal = created.body.changed.goal;
+    const spent = await planWrite(
+      page,
+      "POST",
+      `/api/v1/transactions/${flights[index]}/goal-spends`,
+      {
+        goal_id: goal.id,
+        source: "cash",
+        amount_minor: 33_000,
+        expected_goal_version: goal.version,
+        expected_transaction_version: 0,
+      },
+    );
+    expect(spent.status).toBe(201);
+    const finished = await planWrite(
+      page,
+      "POST",
+      `/api/v1/plan/goals/${goal.id}/finish`,
+      {
+        outcome: "completed",
+        expected_version: spent.body.changed.goals[0].version,
+      },
+    );
+    expect(finished.status).toBe(200);
+  }
+
   await page.goto("/plan");
 
   const finishedGoals = page.locator("details.finished-goals");
@@ -468,34 +586,50 @@ test("finished goals keep over-plan history and learned patterns", async ({
   await finishedGoals.locator(":scope > summary").click();
   await expect(finishedGoals).toHaveAttribute("open", "");
 
-  const vacation = finishedGoals.locator(".finished-goal-card", {
+  const summer = finishedGoals.locator(".finished-goal-card", {
     hasText: "Summer vacation",
   });
-  await expect(vacation).toBeVisible();
-  await expect(vacation).toContainText("Vacation");
-  await expect(vacation).toContainText("Completed");
-  await expect(vacation).toContainText("Planned");
-  await expect(vacation).toContainText("$3,000.00");
-  await expect(vacation).toContainText("Actual");
-  await expect(vacation).toContainText("$3,300.00");
+  await expect(summer).toBeVisible();
+  await expect(summer).toContainText("Vacation");
+  await expect(summer).toContainText("Completed");
   await expect(
-    vacation.locator(".goal-plan-summary__usage--over"),
+    summer.locator("dl > div", { hasText: "Planned" }),
+  ).toContainText("$3,000.00");
+  await expect(
+    summer.locator("dl > div", { hasText: "Actual" }),
+  ).toContainText("$0.00");
+  await expect(
+    summer.locator("dl > div", { hasText: "Unused" }),
+  ).toContainText("$3,000.00");
+  await expect(summer.locator("form, button, a")).toHaveCount(0);
+
+  const trip = finishedGoals.locator(".finished-goal-card", {
+    hasText: "Winter ski trip",
+  });
+  await expect(trip).toBeVisible();
+  await expect(trip).toContainText("Vacation");
+  await expect(trip).toContainText("Completed");
+  await expect(trip).toContainText("Planned");
+  await expect(trip).toContainText("$300.00");
+  await expect(trip).toContainText("Actual");
+  await expect(trip).toContainText("$330.00");
+  await expect(
+    trip.locator(".goal-plan-summary__usage--over"),
   ).toContainText("110%");
   await expect(
-    vacation.locator(".goal-plan-overage"),
-  ).toContainText("$300.00");
+    trip.locator(".goal-plan-overage"),
+  ).toContainText("$30.00");
   await expect(
-    vacation.locator("dl > div", { hasText: "Remaining" }),
+    trip.locator("dl > div", { hasText: "Remaining" }),
   ).toContainText("$0.00");
-  await expect(vacation).not.toContainText("-$300.00");
-  await expect(vacation.locator("form, button, a")).toHaveCount(0);
+  await expect(trip).not.toContainText("-$30.00");
+  await expect(trip.locator("form, button, a")).toHaveCount(0);
   await expect(
     finishedGoals.getByText(
       "You tend to spend 10% more on vacation goals than planned.",
       { exact: true },
     ),
   ).toBeVisible();
-
 });
 
 test("goal dialogs do not widen the mobile page", async ({ page }) => {
@@ -553,6 +687,8 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   page,
 }) => {
   const goalName = "Unfunded weekend";
+  // The newest Whole Foods purchase is $107.40 against a $100.00 goal.
+  const wholeFoods = await wholeFoodsTransactionId(page);
   await page.goto("/plan");
   await page
     .locator('[data-goal-dialog-open="create"]')
@@ -581,9 +717,7 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
     page.locator(".goal-card", { hasText: goalName }),
   ).toBeVisible();
 
-  await page.goto(
-    "/transactions?transaction=txn_whole_foods",
-  );
+  await page.goto(`/transactions?transaction=${wholeFoods}`);
 
   const editor = page.locator("details.transaction-goal-editor");
   await editor.getByText("Spend from goal", { exact: true }).click();
@@ -607,7 +741,7 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   const savedResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith(
-        "/api/v1/transactions/txn_whole_foods/goal-spends",
+        `/api/v1/transactions/${wholeFoods}/goal-spends`,
       ) && response.request().method() === "POST",
   );
   await editor
@@ -622,11 +756,11 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   await savedEditor
     .getByText("Spend from goal", { exact: true })
     .click();
-  await expect(savedEditor).toContainText("Cash · $138.42");
+  await expect(savedEditor).toContainText("Cash · $107.40");
   const reversedResponse = page.waitForResponse(
     (response) =>
       response.url().includes(
-        "/api/v1/transactions/txn_whole_foods/goal-spends/",
+        `/api/v1/transactions/${wholeFoods}/goal-spends/`,
       ) && response.request().method() === "DELETE",
   );
   await savedEditor.getByRole("button", { name: /^Undo / }).click();
@@ -647,7 +781,7 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   const resavedResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith(
-        "/api/v1/transactions/txn_whole_foods/goal-spends",
+        `/api/v1/transactions/${wholeFoods}/goal-spends`,
       ) && response.request().method() === "POST",
   );
   await restoredEditor
@@ -662,16 +796,16 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   });
   await expect(
     activeGoal.locator(".goal-plan-summary__usage--over"),
-  ).toContainText("138.4%");
+  ).toContainText("107.4%");
   await expect(
     activeGoal.locator(".goal-plan-overage"),
-  ).toContainText("$38.42");
+  ).toContainText("$7.40");
   await expect(
     activeGoal.locator(".goal-plan-summary > div", {
       hasText: "Remaining",
     }),
   ).toContainText("$0.00");
-  await expect(activeGoal).not.toContainText("-$38.42");
+  await expect(activeGoal).not.toContainText("-$7.40");
   await activeGoal
     .locator('[data-goal-dialog-open="edit"]')
     .click();
@@ -704,13 +838,13 @@ test("a zero-earmark goal can overspend, undo, and finish", async ({
   await expect(finishedGoal).toContainText("Completed");
   await expect(
     finishedGoal.locator(".goal-plan-summary__usage--over"),
-  ).toContainText("138.4%");
+  ).toContainText("107.4%");
   await expect(
     finishedGoal.locator(".goal-plan-overage"),
-  ).toContainText("$38.42");
+  ).toContainText("$7.40");
   await expect(
     finishedGoal.locator("dl > div", { hasText: "Remaining" }),
   ).toContainText("$0.00");
-  await expect(finishedGoal).not.toContainText("-$38.42");
+  await expect(finishedGoal).not.toContainText("-$7.40");
 
 });

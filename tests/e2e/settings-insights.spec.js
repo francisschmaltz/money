@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 test("Settings shows insight state and wires run and clear controls", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   let toggleRequest;
   let runRequest;
   let clearRequest;
@@ -52,12 +53,17 @@ test("Settings shows insight state and wires run and clear controls", async ({
     },
   );
 
-  await page.goto("/settings#insights");
   const card = page.locator("[data-insight-admin]");
+  // Writes in earlier specs queue real worker jobs; wait for it to drain.
+  await expect(async () => {
+    await page.goto("/settings#insights");
+    await expect(card.getByText("Ready", { exact: true })).toBeVisible({
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 30_000 });
   await expect(
     card.getByRole("heading", { name: "Insight status" }),
   ).toBeVisible();
-  await expect(card.getByText("Ready", { exact: true })).toBeVisible();
   await expect(card.getByText("Last run", { exact: true })).toBeVisible();
   await expect(
     card.getByText("Next scheduled run", { exact: true }),
@@ -445,15 +451,16 @@ test("LLM ranking previews, tests, restores, and saves one canonical draft", asy
   const save = card.getByRole("button", { name: "Save guidance" });
   await save.focus();
   await page.keyboard.press("Enter");
+  // The seeded workspace has never saved guidance, so it starts at revision 0.
   await expect(card.locator("[data-llm-saved-revision]")).toHaveText(
-    "2",
+    "1",
   );
   await expect(card.locator("[data-llm-action-status]")).toContainText(
-    "Guidance saved as revision 2.",
+    "Guidance saved as revision 1.",
   );
   const savedBody = saveRequest.postDataJSON();
   expect(savedBody).toMatchObject({
-    expected_revision: 1,
+    expected_revision: 0,
     settings: {
       base_guidance: "Prefer urgent, actionable findings.",
       candidate_limit: 5,
@@ -559,7 +566,7 @@ test("LLM draft failures and revision conflicts stay explicit", async ({
     "These settings changed elsewhere. Refresh before saving.",
   );
   await expect(card.locator("[data-llm-saved-revision]")).toHaveText(
-    "1",
+    "0",
   );
 });
 

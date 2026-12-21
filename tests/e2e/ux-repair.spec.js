@@ -185,7 +185,16 @@ test.describe("@ux-stress Money UX repair", () => {
         const expectedErrorResponse =
           activePath.startsWith("/error") &&
           /Failed to load resource.*503/i.test(message.text());
-        if (message.type() === "error" && !expectedErrorResponse) {
+        // The Calibre host allows only the production origin, so a local
+        // server falls back to the system font; that is not an app error.
+        const fontHostBlocked =
+          /fonts\.yaboiii\.com/.test(message.text()) ||
+          (message.location()?.url ?? "").startsWith("https://fonts.yaboiii.com");
+        if (
+          message.type() === "error" &&
+          !expectedErrorResponse &&
+          !fontHostBlocked
+        ) {
           errors.push(message.text());
         }
       });
@@ -591,7 +600,10 @@ test.describe("@ux-stress Money UX repair", () => {
     );
 
     await expect(
-      page.locator(".transaction-row").filter({ hasText: "Acme Payroll" }),
+      page
+        .locator(".transaction-row")
+        .filter({ hasText: "Acme Payroll" })
+        .first(),
     ).toBeVisible();
     const spendingCard = page.locator(".spending-detail-card");
     const emptyState = spendingCard.locator("[data-spending-empty]");
@@ -606,7 +618,10 @@ test.describe("@ux-stress Money UX repair", () => {
   test("missing Chart.js keeps numeric summaries and renders an explicit fallback on every chart surface", async ({
     page,
   }) => {
-    await page.route("**/vendor/chart/chart.umd.js", (route) => route.abort());
+    // Assets carry a ?v= fingerprint, so match the path with any query.
+    await page.route(/\/vendor\/chart\/chart\.umd\.js(?:\?|$)/, (route) =>
+      route.abort(),
+    );
     for (const { path, summary } of [
       {
         path: "/transactions?period=90",
@@ -704,7 +719,7 @@ test.describe("@ux-stress Money UX repair", () => {
     await page.setViewportSize({ width: 320, height: 700 });
     await gotoSettled(page, "/accounts");
 
-    const row = page.locator('[data-account-id="account_stress_long"]');
+    const row = page.locator('[data-account-id="account_demo_stress"]');
     await expect(row).toContainText(
       "Joint household expenses and reimbursements checking",
     );
@@ -748,8 +763,16 @@ test.describe("@ux-stress Money UX repair", () => {
     await gotoSettled(page, "/accounts");
 
     const menus = page.locator("[data-account-actions]");
-    const first = menus.nth(0);
-    const second = menus.nth(1);
+    const first = menus.filter({
+      has: page.locator(
+        '[data-account-actions-trigger="account_demo_checking"]',
+      ),
+    });
+    const second = menus.filter({
+      has: page.locator(
+        '[data-account-actions-trigger="account_demo_savings"]',
+      ),
+    });
     const firstTrigger = first.locator(
       "[data-account-actions-trigger]",
     );
@@ -779,7 +802,7 @@ test.describe("@ux-stress Money UX repair", () => {
     );
     await expect(
       first.getByRole("link", { name: "Settings" }),
-    ).toHaveAttribute("href", "/settings#account-account_checking");
+    ).toHaveAttribute("href", "/settings#account-account_demo_checking");
 
     await secondTrigger.click();
     await expect(first).not.toHaveAttribute("open", "");
@@ -806,7 +829,7 @@ test.describe("@ux-stress Money UX repair", () => {
     await expect(firstTrigger).toBeFocused();
     await expect(
       page.locator(
-        '[data-account-display-name="account_checking"]',
+        '[data-account-display-name="account_demo_checking"]',
       ),
     ).toHaveText("Shared spending");
   });
@@ -968,7 +991,7 @@ test.describe("@ux-stress Money UX repair", () => {
 
     await gotoVisual(page, "/accounts");
     await expect(
-      page.locator('[data-account-id="account_stress_long"]').locator(".."),
+      page.locator('[data-account-id="account_demo_stress"]').locator(".."),
     ).toHaveScreenshot("long-account-mobile.png", {
       animations: "disabled",
       maxDiffPixelRatio: 0.01,
