@@ -6,7 +6,7 @@ import test from "node:test";
 import ejs from "ejs";
 
 import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
+import { viewHelpers } from "../app/routes/web.js";
 
 const viewsRoot = path.resolve("app/views");
 const demo = buildDemoModel();
@@ -30,7 +30,7 @@ async function renderTransactions(viewer) {
       ...demo,
       viewer,
       pendingEditRecoveries: [recovery],
-      formatMoney,
+      ...viewHelpers,
       activePath: "/transactions",
       currentPath: "/transactions",
       pageTitle: "Transactions",

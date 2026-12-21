@@ -4,7 +4,7 @@ import path from "node:path";
 import ejs from "ejs";
 
 import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
+import { viewHelpers } from "../app/routes/web.js";
 import { buildPortfolioSummary } from "../app/services/analytics.js";
 import { createFinanceService } from "../app/services/financeService.js";
 import { detectInvestmentInsights } from "../app/services/insightDetectors.js";
@@ -539,7 +539,7 @@ test("portfolio HTML shows cash value without rendering CUR:USD as a stock", asy
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",
@@ -633,7 +633,7 @@ test("portfolio HTML labels an account balance whose allocation is pending", asy
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",
@@ -709,7 +709,7 @@ test("portfolio HTML shows one combined security with its account positions", as
     path.resolve("app/views/portfolio.ejs"),
     {
       ...demo,
-      formatMoney,
+      ...viewHelpers,
       activePath: "/portfolio",
       currentPath: "/portfolio",
       pageTitle: "Portfolio",

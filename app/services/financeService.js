@@ -1,3 +1,6 @@
+import { axisLabels, relativeTimeLabel, shortDate } from "../dates.js";
+
+export { relativeTimeLabel };
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
@@ -1463,6 +1466,7 @@ export class FinanceService {
       { entityTypes, limit },
     );
     const groups = new Map();
+    const now = this.#now();
     for (const result of results) {
       const label = {
         transaction: "Transactions",
@@ -1475,7 +1479,7 @@ export class FinanceService {
       items.push({
         ...(options.includeEntityIds ? { entity_type: result.entity_type, entity_id: result.entity_id } : {}),
         title: result.title,
-        meta: result.subtitle ?? "",
+        meta: searchResultMeta(result.subtitle, now),
         url: searchResultUrl(result),
         icon: entityIcon(result.entity_type),
       });
@@ -3427,6 +3431,10 @@ export class FinanceService {
     return { selectedTransaction };
   }
 
+  async getFreshnessLabel() {
+    return freshnessLabel(await this.#dataFreshness(), this.#now());
+  }
+
   async getPageData(view, request = {}) {
     if (!this.#pageReadContext.getStore()) {
       return this.#pageReadContext.run({}, () =>
@@ -3449,9 +3457,10 @@ export class FinanceService {
         ],
       );
       return {
-        freshness: freshnessLabel({
-          data_as_of: portfolio.data_as_of,
-        }),
+        freshness: freshnessLabel(
+          { data_as_of: portfolio.data_as_of },
+          this.#now(),
+        ),
         overview: {
           portfolio: portfolio.data.total_value,
         },
@@ -3465,6 +3474,9 @@ export class FinanceService {
         portfolioSeries: portfolio.data.series.map(
           (point) => point.value.amount_minor,
         ),
+        portfolioSeriesLabels: axisLabels(
+          portfolio.data.series.map((point) => point.timestamp),
+        ),
         portfolioData: portfolio.data,
         selectedHolding: selectPortfolioHolding(
           webHoldings,
@@ -3474,7 +3486,7 @@ export class FinanceService {
     }
     const freshness = await this.#dataFreshness();
     const base = {
-      freshness: freshnessLabel(freshness),
+      freshness: freshnessLabel(freshness, this.#now()),
     };
     if (view === "settings") {
       const [
@@ -3761,7 +3773,7 @@ export class FinanceService {
           },
         ),
         accounts: accounts.map((account) =>
-          webAccount(accountCard(account)),
+          webAccount(accountCard(account), this.#now()),
         ),
         categories: categoryDefinitions.length
           ? categoryDefinitions.map((category) => ({
@@ -4031,8 +4043,8 @@ export class FinanceService {
           (point) => point.net_worth.amount_minor,
         ),
       },
-      wealthLabels: displayedWealthHistory.map(
-        (point) => point.timestamp,
+      wealthLabels: axisLabels(
+        displayedWealthHistory.map((point) => point.timestamp),
       ),
       dashboardPeriod: {
         name: dashboardPeriod.name,
@@ -5348,10 +5360,18 @@ function freshnessSentence(freshness) {
     : "No successful account sync has completed yet.";
 }
 
-function freshnessLabel(freshness) {
-  return freshness.data_as_of
-    ? `Updated ${new Date(freshness.data_as_of).toLocaleString("en-US", { timeZone: "UTC", timeZoneName: "short" })}`
-    : "Waiting for first sync";
+// Page headers say when data last arrived and whether a source needs a
+// look. The conservative oldest-source data_as_of stays in API envelopes.
+export function freshnessLabel(freshness = {}, now = new Date()) {
+  const synced = relativeTimeLabel(
+    freshness.last_synced_at ?? freshness.data_as_of,
+    now,
+  );
+  if (!synced) return "Waiting for first sync";
+  const attention = Number(freshness.attention_count ?? 0);
+  return attention > 0
+    ? `Synced ${synced} · ${attention} source${attention === 1 ? " needs" : "s need"} attention`
+    : `Synced ${synced}`;
 }
 
 function insightTitle(section) {
@@ -5946,12 +5966,19 @@ function transactionCleanupRow(transaction, fallbackCurrency) {
   };
 }
 
-function webAccount(account) {
+function webAccount(account, now = new Date()) {
   return {
     id: account.id,
     institution: account.institution_name ?? "Other",
     name: account.name,
     type: account.subtype ?? account.type,
+    typeLabel: sentenceCase(account.subtype ?? account.type ?? "account"),
+    balanceCaption:
+      {
+        loan: "Owed",
+        credit: "Balance",
+        investment: "Market value",
+      }[account.type] ?? "Balance",
     balanceGroup: account.balance_group,
     balanceGroupOverride:
       account.balance_group_override ?? null,
@@ -5968,12 +5995,17 @@ function webAccount(account) {
     freshness:
       account.ingestion_method === "csv"
         ? account.freshness.posted_through_on
-          ? `Posted through ${account.freshness.posted_through_on}`
+          ? `Posted through ${shortDate(account.freshness.posted_through_on, now)}`
           : "No posted transactions imported"
         : account.freshness.synced_at
-          ? `${account.freshness.status === "partial" ? "Partial sync" : "Synced"} ${new Date(account.freshness.synced_at).toLocaleString()}`
+          ? `${account.freshness.status === "partial" ? "Partial sync" : "Synced"} ${relativeTimeLabel(account.freshness.synced_at, now)}`
           : "Not synced",
   };
+}
+
+function sentenceCase(value) {
+  const words = String(value).replaceAll("_", " ").trim();
+  return words ? `${words[0].toUpperCase()}${words.slice(1)}` : words;
 }
 
 function webManualAsset(asset) {
@@ -6010,7 +6042,7 @@ function webRecurring(stream) {
     annual: stream.annual_equivalent,
     icon: "ph-repeat",
     state: stream.status,
-    next: stream.next_estimated_date ?? "unknown",
+    next: shortDate(stream.next_estimated_date) ?? "unknown",
     type: stream.type,
     cashFlowRole: stream.cash_flow_role ?? "spending",
     category: stream.category ?? null,
@@ -6190,6 +6222,29 @@ function searchResultUrl(result) {
     recurring: `/recurring?item=${encoded}`,
     insight: `/insights?finding=${encoded}`,
   }[result.entity_type] ?? "/";
+}
+
+const SEARCH_META_LABELS = {
+  depository: "Cash",
+  credit: "Credit card",
+  loan: "Loan",
+  investment: "Investment",
+  better_habits: "Habit change",
+};
+
+export function searchResultMeta(subtitle, now = new Date()) {
+  if (!subtitle) return "";
+  return String(subtitle)
+    .split(" · ")
+    .map((segment) => {
+      const value = segment.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return shortDate(value, now);
+      if (/^\d{4}$/.test(value)) return `••${value}`;
+      if (SEARCH_META_LABELS[value]) return SEARCH_META_LABELS[value];
+      return /^[a-z]+(_[a-z]+)*$/.test(value) ? sentenceCase(value) : value;
+    })
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function entityIcon(type) {

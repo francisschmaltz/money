@@ -388,7 +388,7 @@
                     <span>
                       <strong><%= scoreLabel(source.score) %></strong>
                       <small class="<%= source.stale ? 'money-negative' : '' %>">
-                        <%= source.observed_on ? `${source.stale ? "Stale · " : ""}${source.observed_on}` : "No score entered" %>
+                        <%= source.observed_on ? `${source.stale ? "Stale · " : ""}${formatDate(source.observed_on)}` : "No score entered" %>
                       </small>
                     </span>
                   </div>
@@ -413,7 +413,7 @@
                         <ul>
                           <% source.observations.forEach((observation) => { %>
                             <li>
-                              <span><%= observation.observed_on %></span>
+                              <span><%= formatDate(observation.observed_on) %></span>
                               <strong><%= observation.score %></strong>
                               <button
                                 class="quiet-link"

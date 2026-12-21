@@ -7,6 +7,7 @@ import request from "supertest";
 import {
   createWebRouter,
   formatMoney,
+  viewHelpers,
 } from "../app/routes/web.js";
 import { buildDemoModel } from "../app/demo/webFixtures.js";
 import {
@@ -22,7 +23,7 @@ const demo = buildDemoModel();
 function locals(overrides = {}) {
   return {
     ...demo,
-    formatMoney,
+    ...viewHelpers,
     activePath: "/",
     currentPath: "/",
     pageTitle: "Dashboard",
@@ -1347,8 +1348,8 @@ test("settings exposes Apple Card CSV preview, manual freshness, and card values
 
   assert.match(html, /Connect with Plaid/);
   assert.match(html, /Import Apple Card CSV/);
-  assert.match(html, /Manual CSV · Posted through 2026-07-19/);
-  assert.match(html, /Balance \$123\.45\s+as of 2026-07-18/);
+  assert.match(html, /Manual CSV · Posted through Jul 19/);
+  assert.match(html, /Balance \$123\.45\s+as of Jul 18/);
   assert.match(html, /Limit \$5,000\.00/);
   assert.match(html, /Manual update due/);
   assert.match(html, /data-apple-card-import-form/);

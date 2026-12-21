@@ -131,6 +131,7 @@ const PERIOD_CASES = [
   {
     name: "1m",
     query: {},
+    lastLabel: "Jul 26",
     history: {
       startOn: "2026-06-26",
       endOn: "2026-07-27",
@@ -142,6 +143,7 @@ const PERIOD_CASES = [
   {
     name: "1w",
     query: { period: "1w" },
+    lastLabel: "Jul 26",
     history: {
       startOn: "2026-07-19",
       endOn: "2026-07-27",
@@ -153,6 +155,7 @@ const PERIOD_CASES = [
   {
     name: "1y",
     query: { period: "1y" },
+    lastLabel: "Jul 26",
     history: {
       startOn: "2025-07-26",
       endOn: "2026-07-27",
@@ -164,6 +167,7 @@ const PERIOD_CASES = [
   {
     name: "all",
     query: { period: "all" },
+    lastLabel: "Jul 2026",
     history: {
       startOn: "1970-01-01",
       endOn: "2026-07-27",
@@ -212,7 +216,7 @@ for (const periodCase of PERIOD_CASES) {
       "2026-06-27",
     );
 
-    assert.equal(result.wealthLabels.at(-1), "2026-07-26");
+    assert.equal(result.wealthLabels.at(-1), periodCase.lastLabel);
     assert.equal(
       result.wealthSeries.cash.at(-1),
       overviewData().cash_balance.amount_minor,

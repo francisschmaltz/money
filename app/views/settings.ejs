@@ -237,15 +237,15 @@
           <span>
             <strong><%= connection.institution_name || "Connected institution" %></strong>
             <% if (isAppleCard) { %>
-              <small>Manual CSV · Posted through <%= connection.imported_through_on || "not yet imported" %></small>
+              <small>Manual CSV · Posted through <%= connection.imported_through_on ? formatDate(connection.imported_through_on) : "not yet imported" %></small>
               <small>
                 Balance <%= connectionMoney(connection.current_balance_minor) %>
-                as of <%= connection.balance_as_of || "not reported" %>
+                as of <%= connection.balance_as_of ? formatDate(connection.balance_as_of) : "not reported" %>
                 · Limit <%= connectionMoney(connection.credit_limit_minor) %>
               </small>
               <% if (connection.last_imported_at) { %>
                 <small>
-                  Last import <%= new Date(connection.last_imported_at).toLocaleString() %>
+                  Last import <%= timeAgo(connection.last_imported_at) %>
                   · <%= connection.last_import?.new_row_count || 0 %> new
                   · <%= connection.last_import?.existing_row_count || 0 %> existing
                   · <%= connection.last_import?.rejected_row_count || 0 %> rejected
@@ -253,7 +253,7 @@
                 </small>
               <% } %>
             <% } else { %>
-              <small><%= connection.last_synced_at ? `Last successful sync ${new Date(connection.last_synced_at).toLocaleString()}` : connection.status === "syncing" ? "First sync in progress" : hasStoredConnections ? "No successful sync yet" : index === 3 ? "Synced yesterday" : "Healthy · Synced recently" %></small>
+              <small><%= connection.last_synced_at ? `Last successful sync ${timeAgo(connection.last_synced_at)}` : connection.status === "syncing" ? "First sync in progress" : hasStoredConnections ? "No successful sync yet" : index === 3 ? "Synced yesterday" : "Healthy · Synced recently" %></small>
               <% if (connection.status === "error" && connection.error_code) { %>
                 <small>Latest attempt failed · <code><%= connection.error_code %></code></small>
               <% } %>

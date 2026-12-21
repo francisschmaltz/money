@@ -99,10 +99,10 @@
                   data-account-display-name="<%= account.id %>"
                   data-account-provider-name="<%= account.name %>"
                 ><%= account.name %></strong>
-                <small><%= account.type %> · •••• <%= account.mask %></small>
+                <small><%= account.typeLabel || account.type %> · •••• <%= account.mask %></small>
                 <em class="balance-group-label"><%= accountGroupLabels[account.balanceGroup] || "Unclassified" %></em>
               </span>
-              <span class="account-row__balance"><strong><%= formatMoney(account.balance) %></strong><small><%= account.available ? `${formatMoney(account.available)} available` : "Current value" %></small></span>
+              <span class="account-row__balance"><strong><%= formatMoney(account.balance) %></strong><small><%= account.available ? `${formatMoney(account.available)} available` : account.balanceCaption || "Balance" %></small></span>
               <details class="account-row__actions" name="account-actions" data-account-actions>
                 <summary
                   class="account-row__actions-trigger"

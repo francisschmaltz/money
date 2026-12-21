@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import ejs from "ejs";
 
 import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { formatMoney } from "../app/routes/web.js";
+import { viewHelpers } from "../app/routes/web.js";
 
 const viewsRoot = path.resolve("app/views");
 
@@ -14,7 +14,7 @@ async function renderTransactions(overrides = {}) {
   const demo = buildDemoModel();
   return ejs.renderFile(path.join(viewsRoot, "transactions.ejs"), {
     ...demo,
-    formatMoney,
+    ...viewHelpers,
     activePath: "/transactions",
     currentPath: "/transactions",
     pageTitle: "Transactions",

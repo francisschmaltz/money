@@ -20,7 +20,8 @@
       retirement: "Retirement investments",
     };
     const portfolioLabels = livePortfolio
-      ? livePortfolio.series.map((point) => point.timestamp.slice(0, 10))
+      ? (typeof portfolioSeriesLabels !== "undefined" && portfolioSeriesLabels) ||
+        livePortfolio.series.map((point) => point.timestamp.slice(0, 10))
       : ["Jul 1", "Jul 6", "Jul 11", "Jul 16", "Jul 21", "Jul 26"];
     const portfolioValues = livePortfolio
       ? livePortfolio.series.map((point) => point.value.amount_minor)

@@ -1,5 +1,6 @@
 import express from "express";
 import { formatMinorMoney } from "../currency.js";
+import { relativeTimeLabel, shortDate } from "../dates.js";
 import {
   buildDemoModel,
   demoAccountForWeb,
@@ -45,6 +46,13 @@ const SEARCH_ENTITY_OPTIONS = Object.freeze([
   { value: "insight", label: "Insights" },
 ]);
 const DEMO_TRANSACTION_TODAY = "2026-07-26";
+
+// Formatting helpers every template can call.
+export const viewHelpers = {
+  formatMoney: (...args) => formatMoney(...args),
+  formatDate: (value) => shortDate(value) ?? value ?? "",
+  timeAgo: (value) => relativeTimeLabel(value) ?? "",
+};
 
 export function formatMoney(
   value,
@@ -167,7 +175,7 @@ export function createWebRouter({
 
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-cache");
-    res.locals.formatMoney = formatMoney;
+    Object.assign(res.locals, viewHelpers);
     res.locals.currentPath = req.path;
     res.locals.query = req.query;
     res.locals.csrfToken =
@@ -213,11 +221,14 @@ export function createWebRouter({
       dataView === "plan" &&
       typeof planningService?.getPlanningOverview === "function"
     ) {
-      planning = await planningService.getPlanningOverview(
-        { month_on: null },
-        req,
-      );
-      serviceModel = planning;
+      const [overview, freshness] = await Promise.all([
+        planningService.getPlanningOverview({ month_on: null }, req),
+        financeService?.getFreshnessLabel?.() ?? null,
+      ]);
+      planning = overview;
+      serviceModel = overview && freshness
+        ? { ...overview, freshnessLabel: freshness }
+        : overview;
     } else {
       serviceModel = demoMode
         ? await demoPageModel(

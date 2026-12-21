@@ -237,7 +237,9 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness ? `Balances through ${new Date(freshness).toLocaleString()}` : "Family plan",
+      eyebrow: typeof freshnessLabel !== "undefined" && freshnessLabel
+        ? freshnessLabel
+        : freshness ? `Updated ${timeAgo(freshness)}` : "Family plan",
       pageTitle,
       actionLabel: "View accounts",
       actionHref: "/accounts",
@@ -335,7 +337,7 @@
                 <p>
                   <%= goalPurposeLabel(goal.purpose) %> ·
                   <% if (goal.target_on) { %>
-                    Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= goal.target_on %></time>
+                    Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= formatDate(goal.target_on) %></time>
                   <% } else { %>
                     No target date
                   <% } %>
@@ -798,7 +800,7 @@
       <div class="card-heading"><div><p class="card-kicker">Append-only</p><h2 id="history-heading">Allocation and plan history</h2></div></div>
       <div class="plan-history">
         <% auditEvents.slice(0, 12).forEach((event) => { %>
-          <div><i class="ph ph-clock-counter-clockwise"></i><span><strong><%= event.event_type.replaceAll(".", " ") %></strong><small><%= event.actor_type %> · <%= new Date(event.created_at).toLocaleString() %></small></span></div>
+          <div><i class="ph ph-clock-counter-clockwise"></i><span><strong><%= event.event_type.replaceAll(".", " ") %></strong><small><%= event.actor_type %> · <%= timeAgo(event.created_at) %></small></span></div>
         <% }) %>
         <% if (!auditEvents.length) { %><p class="card-note">Plan changes will appear here. Unlike your memory, this log does not get creative.</p><% } %>
       </div>

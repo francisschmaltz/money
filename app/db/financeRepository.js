@@ -128,7 +128,13 @@ function transactionCursorKey(row, sort) {
         0,
     );
   }
-  return String(row.posted_on);
+  return transactionOccurredOn(row);
+}
+
+// The date a transaction is shown, sorted, and paged by: authorized when the
+// provider reports it, posted otherwise.
+function transactionOccurredOn(row) {
+  return String(row.occurred_on ?? row.authorized_on ?? row.posted_on);
 }
 
 function encodeCursor(row, sort = "date") {
@@ -137,7 +143,7 @@ function encodeCursor(row, sort = "date") {
     JSON.stringify({
       sort: normalizedSort,
       key: transactionCursorKey(row, normalizedSort),
-      posted_on: String(row.posted_on),
+      occurred_on: transactionOccurredOn(row),
       id: row.id,
     }),
   ).toString("base64url");
@@ -148,29 +154,26 @@ function decodeCursor(cursor, sort = "date") {
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     const expectedSort = transactionSort(sort);
+    // Cursors issued before occurred_on carried the tie-break date as posted_on.
+    const occurredOn = value.occurred_on ?? value.posted_on;
     if (
       value.sort == null &&
       expectedSort === "date" &&
-      typeof value.posted_on === "string" &&
+      typeof occurredOn === "string" &&
       typeof value.id === "string"
     ) {
-      return {
-        sort: "date",
-        key: value.posted_on,
-        posted_on: value.posted_on,
-        id: value.id,
-      };
+      return { sort: "date", key: occurredOn, occurred_on: occurredOn, id: value.id };
     }
     if (
       value.sort !== expectedSort ||
       !TRANSACTION_SORTS.has(value.sort) ||
       typeof value.key !== "string" ||
-      typeof value.posted_on !== "string" ||
+      typeof occurredOn !== "string" ||
       typeof value.id !== "string"
     ) {
       throw new Error("invalid shape");
     }
-    return value;
+    return { ...value, occurred_on: occurredOn };
   } catch {
     throw new TypeError("Invalid transaction cursor");
   }
@@ -4905,9 +4908,9 @@ export class PgFinanceRepository {
       date: {
         cursor: `
           ($8::text IS NULL OR
-            (posted_on, id) < ($9::date, $10::text))
+            (occurred_on, id) < ($9::date, $10::text))
         `,
-        order: "posted_on DESC, id DESC",
+        order: "occurred_on DESC, id DESC",
       },
       merchant: {
         cursor: `
@@ -4915,11 +4918,11 @@ export class PgFinanceRepository {
             OR transaction_sort_merchant > $8
             OR (
               transaction_sort_merchant = $8
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_merchant ASC, posted_on DESC, id DESC",
+          "transaction_sort_merchant ASC, occurred_on DESC, id DESC",
       },
       category: {
         cursor: `
@@ -4927,11 +4930,11 @@ export class PgFinanceRepository {
             OR transaction_sort_category > $8
             OR (
               transaction_sort_category = $8
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_category ASC, posted_on DESC, id DESC",
+          "transaction_sort_category ASC, occurred_on DESC, id DESC",
       },
       cost: {
         cursor: `
@@ -4939,11 +4942,11 @@ export class PgFinanceRepository {
             OR transaction_sort_cost < $8::bigint
             OR (
               transaction_sort_cost = $8::bigint
-              AND (posted_on, id) < ($9::date, $10::text)
+              AND (occurred_on, id) < ($9::date, $10::text)
             ))
         `,
         order:
-          "transaction_sort_cost DESC, posted_on DESC, id DESC",
+          "transaction_sort_cost DESC, occurred_on DESC, id DESC",
       },
     }[normalizedSort];
     const result = await this.#client().query(
@@ -5346,7 +5349,7 @@ export class PgFinanceRepository {
         includePending,
         search?.trim() || null,
         decoded?.key ?? null,
-        decoded?.posted_on ?? null,
+        decoded?.occurred_on ?? null,
         decoded?.id ?? null,
         boundedLimit + 1,
         status,
@@ -11447,6 +11450,13 @@ export class PgFinanceRepository {
               ELSE c.last_synced_at
             END
           ) AS data_as_of,
+          max(
+            CASE
+              WHEN c.freshness_mode = 'manual'
+                THEN c.imported_through_on::timestamptz
+              ELSE c.last_synced_at
+            END
+          ) AS last_synced_at,
           bool_or(
             c.status IN ('error', 'reauth_required')
             OR (
@@ -11558,6 +11568,8 @@ export class PgFinanceRepository {
     }
     return {
       data_as_of: dateValue(row.data_as_of),
+      last_synced_at: dateValue(row.last_synced_at),
+      attention_count: staleCount + manualDueCount + errorCount,
       partial:
         Boolean(row.has_errors) ||
         !hasSuccessfulSync ||
@@ -12048,6 +12060,7 @@ function mapTransaction(
     authorized_at: dateValue(row.authorized_at),
     posted_at: dateValue(row.posted_at),
     posted_on: String(row.posted_on),
+    occurred_on: transactionOccurredOn(row),
     pending: row.pending,
     cash_flow_role: effectiveCashFlowRole,
     excluded_from_spending:

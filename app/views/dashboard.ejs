@@ -267,7 +267,7 @@
               </p>
               <small>
                 <% if (goal.target_on) { %>
-                  Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= goal.target_on %></time>
+                  Target <time class="goal-target-date" datetime="<%= goal.target_on %>"><%= formatDate(goal.target_on) %></time>
                 <% } else { %>
                   No target date
                 <% } %>
