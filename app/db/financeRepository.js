@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withTransaction } from "./pool.js";
@@ -175,7 +176,7 @@ function decodeCursor(cursor, sort = "date") {
     }
     return { ...value, occurred_on: occurredOn };
   } catch {
-    throw new TypeError("Invalid transaction cursor");
+    throw badRequest("Invalid transaction cursor");
   }
 }
 
@@ -200,7 +201,7 @@ function normalizeTagName(value) {
     !normalizedName ||
     normalizedName.length > 64
   ) {
-    throw new TypeError("tags must contain names between 1 and 64 characters");
+    throw badRequest("tags must contain names between 1 and 64 characters");
   }
   return { name, normalized_name: normalizedName };
 }
@@ -209,7 +210,7 @@ function normalizeEnum(value, allowed, fieldName, { nullable = false } = {}) {
   if (nullable && value == null) return null;
   const normalized = String(value ?? "").trim().toLowerCase();
   if (!allowed.has(normalized)) {
-    throw new TypeError(`${fieldName} is invalid`);
+    throw badRequest(`${fieldName} is invalid`);
   }
   return normalized;
 }
@@ -217,7 +218,7 @@ function normalizeEnum(value, allowed, fieldName, { nullable = false } = {}) {
 function normalizeCurrencyCode(value = "USD") {
   const normalized = String(value ?? "").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(normalized)) {
-    throw new TypeError("currencyCode must be a three-letter ISO code");
+    throw badRequest("currencyCode must be a three-letter ISO code");
   }
   return normalized;
 }
@@ -233,7 +234,7 @@ function normalizeDateOnly(value, fieldName) {
     Number.isNaN(parsed.getTime()) ||
     parsed.toISOString().slice(0, 10) !== normalized
   ) {
-    throw new TypeError(`${fieldName} must be an ISO date`);
+    throw badRequest(`${fieldName} must be an ISO date`);
   }
   return normalized;
 }
@@ -241,7 +242,7 @@ function normalizeDateOnly(value, fieldName) {
 function normalizeManualAssetName(value) {
   const normalized = String(value ?? "").trim();
   if (!normalized || normalized.length > 120) {
-    throw new TypeError("name must be between 1 and 120 characters");
+    throw badRequest("name must be between 1 and 120 characters");
   }
   return normalized;
 }
@@ -250,7 +251,7 @@ function normalizeManualAssetDescription(value) {
   if (value == null) return null;
   const normalized = String(value).trim() || null;
   if (normalized != null && normalized.length > 500) {
-    throw new TypeError("description must be at most 500 characters");
+    throw badRequest("description must be at most 500 characters");
   }
   return normalized;
 }
@@ -269,7 +270,7 @@ function normalizeCreditScoreText(
     .replace(/\s+/g, " ")
     .trim();
   if (!normalized || normalized.length > maximum) {
-    throw new TypeError(
+    throw badRequest(
       `${fieldName} must be between 1 and ${maximum} characters`,
     );
   }
@@ -283,7 +284,7 @@ function normalizeCreditScore(value) {
     normalized < 300 ||
     normalized > 850
   ) {
-    throw new TypeError("score must be an integer between 300 and 850");
+    throw badRequest("score must be an integer between 300 and 850");
   }
   return normalized;
 }
@@ -291,7 +292,7 @@ function normalizeCreditScore(value) {
 function normalizeNonnegativeMinor(value) {
   const normalized = Number(value);
   if (!Number.isSafeInteger(normalized) || normalized < 0) {
-    throw new TypeError("valueMinor must be a non-negative safe integer");
+    throw badRequest("valueMinor must be a non-negative safe integer");
   }
   return normalized;
 }
@@ -2694,7 +2695,7 @@ export class PgFinanceRepository {
     },
   ) {
     const normalizedEmail = String(email ?? "").trim().toLowerCase();
-    if (!normalizedEmail) throw new TypeError("email is required");
+    if (!normalizedEmail) throw badRequest("email is required");
     return this.#withTransaction(async (client) => {
       const result = await client.query(
         `
@@ -2732,7 +2733,7 @@ export class PgFinanceRepository {
 
   async getUserAppearancePreference(userId) {
     if (typeof userId !== "string" || !userId.trim()) {
-      throw new TypeError("userId is required");
+      throw badRequest("userId is required");
     }
     const result = await this.#client().query(
       `
@@ -2756,10 +2757,10 @@ export class PgFinanceRepository {
 
   async updateUserAppearancePreference(userId, appearance) {
     if (typeof userId !== "string" || !userId.trim()) {
-      throw new TypeError("userId is required");
+      throw badRequest("userId is required");
     }
     if (!APPEARANCE_PREFERENCES.has(appearance)) {
-      throw new TypeError(
+      throw badRequest(
         "appearance must be exactly system, light, or dark",
       );
     }
@@ -4221,7 +4222,7 @@ export class PgFinanceRepository {
     input = {},
   ) {
     const assetId = input.assetId ?? input.id;
-    if (!assetId) throw new TypeError("assetId is required");
+    if (!assetId) throw badRequest("assetId is required");
     const hasName = Object.hasOwn(input, "name");
     const hasAssetType =
       Object.hasOwn(input, "assetType") ||
@@ -4252,13 +4253,13 @@ export class PgFinanceRepository {
       ? normalizeCurrencyCode(input.currencyCode ?? input.currency_code)
       : null;
     if (hasActive && typeof input.active !== "boolean") {
-      throw new TypeError("active must be a boolean");
+      throw badRequest("active must be a boolean");
     }
     if (hasValue && !hasValuedOn) {
-      throw new TypeError("valuedOn is required when valueMinor changes");
+      throw badRequest("valuedOn is required when valueMinor changes");
     }
     if (hasValuedOn && !hasValue) {
-      throw new TypeError("valueMinor is required when valuedOn changes");
+      throw badRequest("valueMinor is required when valuedOn changes");
     }
     const valueMinor = hasValue
       ? normalizeNonnegativeMinor(input.valueMinor ?? input.value_minor)
@@ -4388,7 +4389,7 @@ export class PgFinanceRepository {
       typeof assetIdOrInput === "object"
         ? assetIdOrInput?.assetId ?? assetIdOrInput?.asset_id
         : assetIdOrInput;
-    if (!assetId) throw new TypeError("assetId is required");
+    if (!assetId) throw badRequest("assetId is required");
     return this.updateManualAsset(workspaceId, {
       assetId,
       active: false,
@@ -4529,8 +4530,8 @@ export class PgFinanceRepository {
   ) {
     const sourceId = input.sourceId ?? input.source_id;
     const ownerUserId = input.ownerUserId ?? input.owner_user_id;
-    if (!sourceId) throw new TypeError("sourceId is required");
-    if (!ownerUserId) throw new TypeError("ownerUserId is required");
+    if (!sourceId) throw badRequest("sourceId is required");
+    if (!ownerUserId) throw badRequest("ownerUserId is required");
     const hasLabel = Object.hasOwn(input, "label");
     const hasBureau = Object.hasOwn(input, "bureau");
     const hasModel =
@@ -9635,7 +9636,7 @@ export class PgFinanceRepository {
       const source = sourceResult.rows[0];
       if (!source) return null;
       if (!source.account_active) {
-        throw new TypeError(
+        throw badRequest(
           "Recurring patterns require an active account",
         );
       }
@@ -9645,7 +9646,7 @@ export class PgFinanceRepository {
       const normalizedMatchValue =
         source[matchField]?.trim() ?? "";
       if (!normalizedMatchValue) {
-        throw new TypeError(
+        throw badRequest(
           "Transaction has no stable merchant or statement match",
         );
       }
@@ -10058,7 +10059,7 @@ export class PgFinanceRepository {
     if (
       !["subscription", "bill", "frequent_spending"].includes(type)
     ) {
-      throw new TypeError("Invalid recurring classification");
+      throw badRequest("Invalid recurring classification");
     }
     return this.#withTransaction(async (client) => {
       if (type === "frequent_spending") {
@@ -10240,7 +10241,7 @@ export class PgFinanceRepository {
     { family = null, scope = "active", limit = 100, offset = 0 } = {},
   ) {
     if (!["active", "archive", "all"].includes(scope)) {
-      throw new TypeError("Invalid insight finding scope");
+      throw badRequest("Invalid insight finding scope");
     }
     const result = await this.#client().query(
       `
@@ -10861,7 +10862,7 @@ export class PgFinanceRepository {
       confirm: "resolved",
     };
     if (action !== "delete" && !targetStates[action]) {
-      throw new TypeError("Unsupported insight transition");
+      throw badRequest("Unsupported insight transition");
     }
     const allowedReasons = new Set([
       "not_subscription",
@@ -10874,7 +10875,7 @@ export class PgFinanceRepository {
         ? reasonCode ?? "other_false_positive"
         : null;
     if (normalizedReason && !allowedReasons.has(normalizedReason)) {
-      throw new TypeError("Unsupported insight feedback reason");
+      throw badRequest("Unsupported insight feedback reason");
     }
 
     return this.#withTransaction(async (client) => {
@@ -11020,7 +11021,7 @@ export class PgFinanceRepository {
     };
     const targetState = targetStates[action];
     if (!targetState) {
-      throw new TypeError("Unsupported bulk insight transition");
+      throw badRequest("Unsupported bulk insight transition");
     }
     const allowedReasons = new Set([
       "not_subscription",
@@ -11034,17 +11035,17 @@ export class PgFinanceRepository {
       action === "report_incorrect" &&
       !allowedReasons.has(normalizedReason)
     ) {
-      throw new TypeError("Unsupported insight feedback reason");
+      throw badRequest("Unsupported insight feedback reason");
     }
     if (action !== "report_incorrect" && reasonCode != null) {
-      throw new TypeError(
+      throw badRequest(
         "reasonCode is only supported for incorrect insights",
       );
     }
 
     const ids = [...new Set(findingIds)];
     if (!ids.length || ids.length !== findingIds.length) {
-      throw new TypeError(
+      throw badRequest(
         "findingIds must contain unique insight finding IDs",
       );
     }

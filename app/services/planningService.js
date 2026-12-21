@@ -1,3 +1,4 @@
+import { badRequest, conflict, notFound } from "../httpError.js";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -2361,7 +2362,7 @@ function parseGoalCursor(value) {
   try {
     decoded = Buffer.from(encoded, "base64url").toString("utf8");
     if (Buffer.from(decoded, "utf8").toString("base64url") !== encoded) {
-      throw new TypeError("Non-canonical cursor.");
+      throw badRequest("Non-canonical cursor.");
     }
     parsed = JSON.parse(decoded);
   } catch {
@@ -2677,23 +2678,6 @@ function formatMoney(value) {
   return formatMinorMoney(value) ?? "—";
 }
 
-function publicError(message, statusCode, code) {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  error.status = statusCode;
-  error.code = code;
-  error.expose = true;
-  return error;
-}
 
-function badRequest(message) {
-  return publicError(message, 400, "invalid_request");
-}
 
-function notFound(message) {
-  return publicError(message, 404, "not_found");
-}
 
-function conflict(message) {
-  return publicError(message, 409, "conflict");
-}

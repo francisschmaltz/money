@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { log } from "../log.js";
 
 function readModelCacheUnavailable() {
   const error = new Error("Read-model Redis warm is unavailable");
@@ -219,6 +220,11 @@ export class FinanceWorker {
       await this.#handlers.get(job.type)(job.payload);
       await this.#queue.complete(job.id);
     } catch (error) {
+      log("warn", "Job failed", {
+        job_type: job.type,
+        attempts: job.attempts,
+        error: error?.message,
+      });
       await this.#queue.fail(job.id, error);
     } finally {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -234,7 +240,9 @@ export class FinanceWorker {
       if (this.#recoveryOperation) return;
       this.#recoveryOperation = this.#queue
         .recoverStale()
-        .catch(() => {})
+        .catch((error) =>
+          log("warn", "Stale job recovery failed", { error: error?.message }),
+        )
         .finally(() => {
           this.#recoveryOperation = null;
         });
@@ -248,7 +256,8 @@ export class FinanceWorker {
         if (this.#running) {
           this.#timer = setTimeout(tick, worked ? 0 : this.#pollIntervalMs);
         }
-      } catch {
+      } catch (error) {
+        log("error", "Worker poll failed", { error: error?.message });
         if (this.#running) {
           this.#timer = setTimeout(tick, this.#pollIntervalMs);
         }

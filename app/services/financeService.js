@@ -1,4 +1,11 @@
 import { axisLabels, relativeTimeLabel, shortDate } from "../dates.js";
+import {
+  HttpError,
+  badRequest,
+  conflict,
+  forbidden,
+  notFound,
+} from "../httpError.js";
 
 export { relativeTimeLabel };
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1275,7 +1282,7 @@ export class FinanceService {
     if (
       !["weekly", "investments", "subscriptions", "all"].includes(section)
     ) {
-      throw new TypeError(
+      throw badRequest(
         "section must be weekly, investments, subscriptions, or all",
       );
     }
@@ -1514,7 +1521,7 @@ export class FinanceService {
         ? null
         : boundedText(rawQuery, "q", 120);
     if (!transactionId && !query) {
-      throw new TypeError("transaction_id or q is required");
+      throw badRequest("transaction_id or q is required");
     }
     const result = await this.#repository.findTransactionMatches(
       this.#workspaceId,
@@ -1551,7 +1558,7 @@ export class FinanceService {
       typeof rawChanges !== "object" ||
       Array.isArray(rawChanges)
     ) {
-      throw new TypeError("changes must be an object");
+      throw badRequest("changes must be an object");
     }
     const allowedChanges = new Set([
       "display_name",
@@ -1571,7 +1578,7 @@ export class FinanceService {
         (key) => !allowedChanges.has(key),
       )
     ) {
-      throw new TypeError("Unsupported transaction change");
+      throw badRequest("Unsupported transaction change");
     }
     const changes = {};
     const hasDisplayName =
@@ -1611,7 +1618,7 @@ export class FinanceService {
         ? rawChanges[snakeCase]
         : rawChanges[camelCase];
       if (typeof value !== "boolean") {
-        throw new TypeError(`${snakeCase} must be a boolean`);
+        throw badRequest(`${snakeCase} must be a boolean`);
       }
       changes[camelCase] = value;
     }
@@ -1623,7 +1630,7 @@ export class FinanceService {
         rawChanges.cash_flow_role ?? rawChanges.cashFlowRole ?? "",
       ).trim();
       if (!CASH_FLOW_ROLES.has(value)) {
-        throw new TypeError(
+        throw badRequest(
           "cash_flow_role must be spending, obligation, or transfer",
         );
       }
@@ -1640,14 +1647,14 @@ export class FinanceService {
           : rawChanges.budgetMonthOffset,
       );
       if (![-1, 0, 1].includes(value)) {
-        throw new TypeError(
+        throw badRequest(
           "budget_month_offset must be -1, 0, or 1",
         );
       }
       changes.budgetMonthOffset = value;
     }
     if (!Object.keys(changes).length) {
-      throw new TypeError("At least one transaction change is required");
+      throw badRequest("At least one transaction change is required");
     }
 
     const updated = await this.#repository.batchEditTransactions(
@@ -1933,11 +1940,11 @@ export class FinanceService {
   async updateTransactionClassification(input) {
     const transactionId =
       input.transactionId ?? input.transaction_id;
-    if (!transactionId) throw new TypeError("transaction_id is required");
+    if (!transactionId) throw badRequest("transaction_id is required");
     const cashFlowRole =
       input.cashFlowRole ?? input.cash_flow_role ?? null;
     if (cashFlowRole != null && !CASH_FLOW_ROLES.has(cashFlowRole)) {
-      throw new TypeError(
+      throw badRequest(
         "cash_flow_role must be spending, obligation, or transfer",
       );
     }
@@ -1964,9 +1971,7 @@ export class FinanceService {
         },
       );
     if (!updated) {
-      const error = new Error("Transaction not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Transaction not found");
     }
     await this.#enqueueRecompute();
     return { updated: true, transaction_id: transactionId };
@@ -2217,9 +2222,7 @@ export class FinanceService {
       findingId,
     );
     if (!finding) {
-      const error = new Error("Insight finding not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight finding not found");
     }
     if (["report_incorrect", "mark_bad"].includes(action)) {
       const streamIds = finding.evidence
@@ -2278,7 +2281,7 @@ export class FinanceService {
         "delete",
       ].includes(action)
     ) {
-      throw new TypeError("Unsupported insight action");
+      throw badRequest("Unsupported insight action");
     }
 
     if (["review", "recategorize"].includes(action)) {
@@ -2296,9 +2299,7 @@ export class FinanceService {
         },
       );
     if (!updated) {
-      const error = new Error("Insight finding not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight finding not found");
     }
     if (action === "restore") {
       await this.#repository.clearRecurringClassificationFromFinding?.(
@@ -2573,7 +2574,7 @@ export class FinanceService {
 
   async updateInsightRule(input) {
     const ruleId = input.ruleId ?? input.rule_id;
-    if (!ruleId) throw new TypeError("rule_id is required");
+    if (!ruleId) throw badRequest("rule_id is required");
     const definition = insightRuleDefinition(ruleId);
     const settings =
       input.settings === undefined
@@ -2607,9 +2608,7 @@ export class FinanceService {
       );
     }
     if (!updated) {
-      const error = new Error("Insight rule not found");
-      error.statusCode = 404;
-      throw error;
+      throw notFound("Insight rule not found");
     }
     await this.#enqueueRecompute();
     return { updated: true, rule: updated };
@@ -2627,10 +2626,7 @@ export class FinanceService {
     if (
       typeof this.#repository.updateInsightSettings !== "function"
     ) {
-      const error = new Error("Insight settings are unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "Insight settings are unavailable.");
     }
     const settings = await this.#repository.updateInsightSettings(
       this.#workspaceId,
@@ -2835,10 +2831,7 @@ export class FinanceService {
     if (
       typeof this.#repository.upsertInsightLlmSettings !== "function"
     ) {
-      const error = new Error("LLM ranking settings are unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "LLM ranking settings are unavailable.");
     }
     const result = await this.#repository.upsertInsightLlmSettings(
       this.#workspaceId,
@@ -2957,10 +2950,7 @@ export class FinanceService {
     if (typeof this.#narrativeService?.[method] === "function") {
       return this.#narrativeService;
     }
-    const error = new Error("LLM ranking is not configured.");
-    error.statusCode = 503;
-    error.expose = true;
-    throw error;
+    throw new HttpError(503, "LLM ranking is not configured.");
   }
 
   async forceRunInsights(_input = {}, actor = null) {
@@ -2979,10 +2969,7 @@ export class FinanceService {
       };
     }
     if (!this.#jobQueue) {
-      const error = new Error("The insights worker is unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "The insights worker is unavailable.");
     }
     const job = await this.#jobQueue.enqueue(
       "finance.detect_recurring",
@@ -3004,10 +2991,7 @@ export class FinanceService {
     if (
       typeof this.#repository.clearInsightOutput !== "function"
     ) {
-      const error = new Error("Insight storage is unavailable.");
-      error.statusCode = 503;
-      error.expose = true;
-      throw error;
+      throw new HttpError(503, "Insight storage is unavailable.");
     }
     const deleted = await this.#repository.clearInsightOutput(
       this.#workspaceId,
@@ -4714,14 +4698,14 @@ function transactionCategorySubtreeFilter(
 function parseAsOf(value, fallback) {
   if (!value) return fallback;
   const parsed = new Date(value);
-  if (!Number.isFinite(parsed.getTime())) throw new TypeError("Invalid as_of");
+  if (!Number.isFinite(parsed.getTime())) throw badRequest("Invalid as_of");
   return parsed;
 }
 
 function resolvePeriod(name, startOn, endOn, now) {
   if (name === "custom") {
     if (!startOn || !endOn) {
-      throw new TypeError("custom period requires start and end dates");
+      throw badRequest("custom period requires start and end dates");
     }
     return { start_on: dateOnly(startOn), end_on: dateOnly(endOn) };
   }
@@ -4906,7 +4890,7 @@ function portfolioScope(value) {
   };
   const result = scopes[normalized];
   if (!result) {
-    throw new TypeError(
+    throw badRequest(
       "retirement_scope must be include, exclude, or only",
     );
   }
@@ -4989,7 +4973,7 @@ function decodeOffsetCursor(cursor, kind) {
     }
     return parsed.offset;
   } catch {
-    throw new TypeError(`Invalid ${kind} cursor`);
+    throw badRequest(`Invalid ${kind} cursor`);
   }
 }
 
@@ -5006,20 +4990,20 @@ function validateTransactionIds(value) {
     value.length < 1 ||
     value.length > 100
   ) {
-    throw new TypeError(
+    throw badRequest(
       "transaction_ids must contain between 1 and 100 IDs",
     );
   }
   const ids = value.map((id) => requiredId(id, "transaction_id"));
   if (new Set(ids).size !== ids.length) {
-    throw new TypeError("transaction_ids must be unique");
+    throw badRequest("transaction_ids must be unique");
   }
   return ids;
 }
 
 function validateTransactionTags(value) {
   if (!Array.isArray(value) || value.length > 20) {
-    throw new TypeError("tags must be an array with at most 20 names");
+    throw badRequest("tags must be an array with at most 20 names");
   }
   const tags = value.map((tag) => boundedText(tag, "tag", 64));
   const normalized = tags.map((tag) =>
@@ -5034,7 +5018,7 @@ function validateTransactionTags(value) {
     normalized.some((tag) => !tag || tag.length > 64) ||
     new Set(normalized).size !== normalized.length
   ) {
-    throw new TypeError("tags must be unique names");
+    throw badRequest("tags must be unique names");
   }
   return tags;
 }
@@ -5043,17 +5027,17 @@ function transactionCleanupRuleMutation(input) {
   const matcher = input.matcher;
   const changes = input.changes;
   if (!matcher || typeof matcher !== "object" || Array.isArray(matcher)) {
-    throw new TypeError("matcher must be an object");
+    throw badRequest("matcher must be an object");
   }
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
-    throw new TypeError("changes must be an object");
+    throw badRequest("changes must be an object");
   }
   if (
     Object.keys(matcher).some(
       (key) => !["field", "mode", "value", "amount"].includes(key),
     )
   ) {
-    throw new TypeError("Unsupported cleanup matcher field");
+    throw badRequest("Unsupported cleanup matcher field");
   }
   if (
     Object.keys(changes).some(
@@ -5069,18 +5053,18 @@ function transactionCleanupRuleMutation(input) {
         ].includes(key),
     )
   ) {
-    throw new TypeError("Unsupported cleanup rule change");
+    throw badRequest("Unsupported cleanup rule change");
   }
 
   const matchField = matcher.field;
   if (
     !["normalized_merchant", "normalized_name"].includes(matchField)
   ) {
-    throw new TypeError("matcher.field is not supported");
+    throw badRequest("matcher.field is not supported");
   }
   const matchMode = matcher.mode ?? "exact";
   if (!["exact", "contains"].includes(matchMode)) {
-    throw new TypeError("matcher.mode is not supported");
+    throw badRequest("matcher.mode is not supported");
   }
   const rawMatchValue = boundedText(
     matcher.value,
@@ -5092,12 +5076,12 @@ function transactionCleanupRuleMutation(input) {
       ? normalizeMerchant(rawMatchValue)
       : normalizeTransactionName(rawMatchValue);
   if (!matchValue || matchValue.length > 160) {
-    throw new TypeError(
+    throw badRequest(
       "matcher.value must produce between 1 and 160 normalized characters",
     );
   }
   if (matchMode === "contains" && matchValue.length < 3) {
-    throw new TypeError(
+    throw badRequest(
       "contains matchers require at least 3 normalized characters",
     );
   }
@@ -5111,24 +5095,24 @@ function transactionCleanupRuleMutation(input) {
   if (Object.hasOwn(matcher, "amount")) {
     const amount = matcher.amount;
     if (!amount || typeof amount !== "object" || Array.isArray(amount)) {
-      throw new TypeError("matcher.amount must be an object");
+      throw badRequest("matcher.amount must be an object");
     }
     if (
       Object.keys(amount).some(
         (key) => !["operator", "amount_minor", "amountMinor"].includes(key),
       )
     ) {
-      throw new TypeError("Unsupported cleanup amount matcher field");
+      throw badRequest("Unsupported cleanup amount matcher field");
     }
     const amountOperator = String(amount.operator ?? "").trim();
     if (!["exact", "less_than", "more_than"].includes(amountOperator)) {
-      throw new TypeError(
+      throw badRequest(
         "matcher.amount.operator must be exact, less_than, or more_than",
       );
     }
     const amountMinor = Number(amount.amount_minor ?? amount.amountMinor);
     if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) {
-      throw new TypeError("matcher.amount.amount_minor must be a positive integer");
+      throw badRequest("matcher.amount.amount_minor must be a positive integer");
     }
     result.matchAmountOperator = amountOperator;
     result.matchAmountMinor = amountMinor;
@@ -5164,7 +5148,7 @@ function transactionCleanupRuleMutation(input) {
       .trim()
       .toLowerCase();
     if (!CASH_FLOW_ROLES.has(cashFlowRole)) {
-      throw new TypeError(
+      throw badRequest(
         "cash_flow_role must be spending, obligation, or transfer",
       );
     }
@@ -5175,7 +5159,7 @@ function transactionCleanupRuleMutation(input) {
   }
   if (input.enabled !== undefined) {
     if (typeof input.enabled !== "boolean") {
-      throw new TypeError("enabled must be a boolean");
+      throw badRequest("enabled must be a boolean");
     }
     result.enabled = input.enabled;
   }
@@ -5292,18 +5276,11 @@ function isCleanupRuleConflict(error) {
 }
 
 function cleanupRuleConflict() {
-  const error = new Error(
-    "A cleanup rule already uses this matcher",
-  );
-  error.statusCode = 409;
-  return error;
+  return conflict("A cleanup rule already uses this matcher");
 }
 
 function categoryConflict(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.expose = true;
-  return error;
+  return conflict(message);
 }
 
 function spendingClassification(value) {
@@ -6275,7 +6252,7 @@ function validatedBalanceGroup(value) {
     "excluded",
   ]);
   if (typeof value !== "string" || !groups.has(value)) {
-    throw new TypeError("Invalid balance_group");
+    throw badRequest("Invalid balance_group");
   }
   return value;
 }
@@ -6308,7 +6285,7 @@ function manualAssetMutation(
         "other",
       ].includes(assetType)
     ) {
-      throw new TypeError("Invalid asset_type");
+      throw badRequest("Invalid asset_type");
     }
     result.assetType = assetType;
   }
@@ -6327,14 +6304,14 @@ function manualAssetMutation(
       typeof currency !== "string" ||
       !/^[A-Z]{3}$/.test(currency)
     ) {
-      throw new TypeError("currency_code must be an ISO-4217 code");
+      throw badRequest("currency_code must be an ISO-4217 code");
     }
     result.currencyCode = currency;
   }
   if (requireIdentity || has("valueMinor", "value_minor")) {
     const value = read("valueMinor", "value_minor");
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new TypeError(
+      throw badRequest(
         "value_minor must be a non-negative safe integer",
       );
     }
@@ -6350,7 +6327,7 @@ function manualAssetMutation(
     has("valueMinor", "value_minor") &&
     !has("valuedOn", "valued_on")
   ) {
-    throw new TypeError(
+    throw badRequest(
       "valued_on is required when value_minor changes",
     );
   }
@@ -6358,7 +6335,7 @@ function manualAssetMutation(
     has("valuedOn", "valued_on") &&
     !has("valueMinor", "value_minor")
   ) {
-    throw new TypeError(
+    throw badRequest(
       "value_minor is required when valued_on changes",
     );
   }
@@ -6367,18 +6344,18 @@ function manualAssetMutation(
     partial &&
     Object.keys(result).every((key) => key === "userId")
   ) {
-    throw new TypeError("At least one manual asset field is required");
+    throw badRequest("At least one manual asset field is required");
   }
   return result;
 }
 
 function boundedText(value, field, maximum) {
   if (typeof value !== "string") {
-    throw new TypeError(`${field} must be a string`);
+    throw badRequest(`${field} must be a string`);
   }
   const clean = value.trim();
   if (!clean || clean.length > maximum) {
-    throw new TypeError(
+    throw badRequest(
       `${field} must be between 1 and ${maximum} characters`,
     );
   }
@@ -6390,14 +6367,14 @@ function validatedIsoDate(value, field) {
     typeof value !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/.test(value)
   ) {
-    throw new TypeError(`${field} must be an ISO date`);
+    throw badRequest(`${field} must be an ISO date`);
   }
   const parsed = new Date(`${value}T00:00:00.000Z`);
   if (
     !Number.isFinite(parsed.getTime()) ||
     parsed.toISOString().slice(0, 10) !== value
   ) {
-    throw new TypeError(`${field} must be an ISO date`);
+    throw badRequest(`${field} must be an ISO date`);
   }
   return value;
 }
@@ -6485,7 +6462,7 @@ function requiredId(value, field) {
     typeof value !== "string" ||
     !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
   ) {
-    throw new TypeError(`${field} is required`);
+    throw badRequest(`${field} is required`);
   }
   return value;
 }
@@ -6497,39 +6474,19 @@ function isoDateTime(value) {
 }
 
 function insightRunConflict(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.expose = true;
-  return error;
+  return conflict(message);
 }
 
-function notFound(message) {
-  const error = new Error(message);
-  error.statusCode = 404;
-  return error;
-}
 
-function badRequest(message) {
-  const error = new TypeError(message);
-  error.statusCode = 400;
-  error.expose = true;
-  return error;
-}
 
-function forbidden(message) {
-  const error = new Error(message);
-  error.statusCode = 403;
-  error.expose = true;
-  return error;
-}
 
 function validateRuleSettings(ruleId, settings) {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
-    throw new TypeError("settings must be an object");
+    throw badRequest("settings must be an object");
   }
   const allowed = insightRuleDefinition(ruleId).settings;
   if (Object.keys(settings).some((key) => !allowed.includes(key))) {
-    throw new TypeError("Unsupported insight rule setting");
+    throw badRequest("Unsupported insight rule setting");
   }
   const result = {};
   for (const [key, value] of Object.entries(settings)) {
@@ -6544,7 +6501,7 @@ function validateRuleSettings(ruleId, settings) {
             category.length > 100,
         )
       ) {
-        throw new TypeError("categories must be a bounded string array");
+        throw badRequest("categories must be a bounded string array");
       }
       result.categories = [...new Set(value.map((category) => category.trim()))];
       continue;
@@ -6554,7 +6511,7 @@ function validateRuleSettings(ruleId, settings) {
       value < 0 ||
       (key.endsWith("_basis_points") && value > 10_000)
     ) {
-      throw new TypeError(`${key} is invalid`);
+      throw badRequest(`${key} is invalid`);
     }
     result[key] = value;
   }
@@ -6599,7 +6556,7 @@ function insightRuleDefinition(ruleId) {
     (candidate) =>
       candidate.publicId === ruleId || candidate.storageId === ruleId,
   );
-  if (!definition) throw new TypeError("Unknown insight rule");
+  if (!definition) throw badRequest("Unknown insight rule");
   return definition;
 }
 

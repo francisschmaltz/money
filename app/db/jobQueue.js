@@ -55,43 +55,42 @@ export class PgJobQueue {
     return mapJob(result.rows[0]);
   }
 
+  // One statement claims atomically on its own; no explicit transaction.
   async claim(workerId, { jobTypes = null } = {}) {
-    return withTransaction(this.#pool, async (client) => {
-      const params = [];
-      let typeFilter = "";
-      if (jobTypes?.length) {
-        params.push(jobTypes);
-        typeFilter = `AND job_type = ANY($${params.length}::text[])`;
-      }
-      params.push(workerId);
-      const workerParameter = `$${params.length}`;
+    const params = [];
+    let typeFilter = "";
+    if (jobTypes?.length) {
+      params.push(jobTypes);
+      typeFilter = `AND job_type = ANY($${params.length}::text[])`;
+    }
+    params.push(workerId);
+    const workerParameter = `$${params.length}`;
 
-      const result = await client.query(
-        `
-          WITH candidate AS (
-            SELECT id
-            FROM jobs
-            WHERE status = 'queued'
-              AND run_at <= now()
-              AND attempts < max_attempts
-              ${typeFilter}
-            ORDER BY run_at, created_at
-            FOR UPDATE SKIP LOCKED
-            LIMIT 1
-          )
-          UPDATE jobs
-          SET status = 'running',
-              attempts = attempts + 1,
-              locked_at = now(),
-              locked_by = ${workerParameter},
-              updated_at = now()
-          WHERE id = (SELECT id FROM candidate)
-          RETURNING *
-        `,
-        params,
-      );
-      return result.rows[0] ? mapJob(result.rows[0]) : null;
-    });
+    const result = await this.#pool.query(
+      `
+        WITH candidate AS (
+          SELECT id
+          FROM jobs
+          WHERE status = 'queued'
+            AND run_at <= now()
+            AND attempts < max_attempts
+            ${typeFilter}
+          ORDER BY run_at, created_at
+          FOR UPDATE SKIP LOCKED
+          LIMIT 1
+        )
+        UPDATE jobs
+        SET status = 'running',
+            attempts = attempts + 1,
+            locked_at = now(),
+            locked_by = ${workerParameter},
+            updated_at = now()
+        WHERE id = (SELECT id FROM candidate)
+        RETURNING *
+      `,
+      params,
+    );
+    return result.rows[0] ? mapJob(result.rows[0]) : null;
   }
 
   async hasPendingPlaidSyncs(workspaceId) {
@@ -311,6 +310,19 @@ export class PgJobQueue {
       );
       return mapJob(replacement ?? failed.rows[0]);
     });
+  }
+
+  // Finished jobs are history, not work; keep a month for status and audits.
+  async purgeFinished({ olderThanDays = 30 } = {}) {
+    const result = await this.#pool.query(
+      `
+        DELETE FROM jobs
+        WHERE status = ANY(ARRAY['succeeded', 'failed']::text[])
+          AND updated_at < now() - ($1 * interval '1 day')
+      `,
+      [olderThanDays],
+    );
+    return result.rowCount;
   }
 
   async recoverStale({ olderThanMs = 15 * 60_000 } = {}) {

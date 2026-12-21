@@ -12,6 +12,7 @@ import { createAuth, createSessionMiddleware, identityForStoredIdentity, require
 import { createMobileAuth } from "./mobileAuth.js";
 import { readiness } from "./config.js";
 import { checkDatabase } from "./db/pool.js";
+import { errorStatus, publicErrorMessage } from "./httpError.js";
 import { log } from "./log.js";
 import { createMapKitTokenProvider } from "./mapKitToken.js";
 import { createFinanceMcpServer } from "./mcp/index.js";
@@ -395,18 +396,13 @@ export function createApp({
       return;
     }
 
-    log("error", "HTTP request failed", safeErrorMetadata(error, request));
-    const candidateStatus = error?.status ?? error?.statusCode;
-    const status =
-      Number.isInteger(candidateStatus) &&
-      candidateStatus >= 400 &&
-      candidateStatus < 600
-        ? candidateStatus
-        : 500;
-    const publicMessage =
-      error?.expose === true
-        ? error.message
-        : "The request could not be completed.";
+    const status = errorStatus(error);
+    log(
+      status >= 500 ? "error" : "warn",
+      "HTTP request failed",
+      safeErrorMetadata(error, request),
+    );
+    const publicMessage = publicErrorMessage(error, status);
 
     if (request.accepts("html")) {
       response.status(status).render("states/error", {

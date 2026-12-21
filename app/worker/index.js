@@ -1,3 +1,4 @@
+import { log } from "../log.js";
 import {
   createInsightService,
   LmStudioNarrativeService,
@@ -9,6 +10,7 @@ import {
   enqueueNightlyFinanceJobs,
 } from "./financeWorker.js";
 
+const NIGHTLY_RETRY_MS = 5 * 60_000;
 const SIX_HOUR_WARM_RETRY_DELAYS_MS = Object.freeze([
   15_000,
   60_000,
@@ -93,7 +95,11 @@ export async function startReadModelWarmSchedule({
           }
           rolloverToken = nextToken;
         })
-        .catch(() => {}),
+        .catch((error) =>
+          log("warn", "Read-model date rollover failed", {
+            error: error?.message,
+          }),
+        ),
     60_000,
   );
   rolloverTimer.unref?.();
@@ -166,19 +172,31 @@ export async function startFinanceWorker(
 
   let nightlyTimer = null;
   let readModelWarmSchedule = null;
+  let closed = false;
+  const armNightly = (delayMs) => {
+    if (closed) return;
+    nightlyTimer = setTimeout(() => {
+      scheduleNightly().catch((error) => {
+        log("error", "Nightly finance jobs could not be scheduled", {
+          error: error?.message,
+        });
+        armNightly(NIGHTLY_RETRY_MS);
+      });
+    }, Math.max(1_000, delayMs));
+    nightlyTimer.unref?.();
+  };
   const scheduleNightly = async () => {
     const target = nextUtcHour(config.worker.nightlyInsightsHourUtc);
     await enqueueNightlyFinanceJobs(queue, {
       runAt: target,
       dedupeSuffix: target.toISOString().slice(0, 10),
     });
-    nightlyTimer = setTimeout(
-      () => {
-        scheduleNightly().catch(() => {});
-      },
-      Math.max(1_000, target.getTime() - Date.now() + 60_000),
-    );
-    nightlyTimer.unref?.();
+    if (typeof queue.purgeFinished === "function") {
+      await queue.purgeFinished().catch((error) =>
+        log("warn", "Finished job cleanup failed", { error: error?.message }),
+      );
+    }
+    armNightly(target.getTime() - Date.now() + 60_000);
   };
   const scheduleReadModelWarmers = async () => {
     readModelWarmSchedule = await startReadModelWarmSchedule({
@@ -201,6 +219,7 @@ export async function startFinanceWorker(
   return {
     worker,
     async close() {
+      closed = true;
       if (nightlyTimer) clearTimeout(nightlyTimer);
       readModelWarmSchedule?.close();
       await worker.stop();

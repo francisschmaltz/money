@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 import {
   canonicalSecurityType,
   isCashSecurity,
@@ -584,13 +585,13 @@ export function buildSpendingSummary({
   currency = "USD",
 }) {
   if (!["category", "merchant", "account"].includes(groupBy)) {
-    throw new TypeError("groupBy must be category, merchant, or account");
+    throw badRequest("groupBy must be category, merchant, or account");
   }
   if (
     segmentLimit != null &&
     (!Number.isInteger(segmentLimit) || segmentLimit < 1)
   ) {
-    throw new TypeError("segmentLimit must be a positive integer");
+    throw badRequest("segmentLimit must be a positive integer");
   }
   const current = spendingTransactions(
     transactions,
@@ -892,7 +893,7 @@ export function buildCashFlow({
   currency = "USD",
 }) {
   if (!["day", "week", "month"].includes(interval)) {
-    throw new TypeError("interval must be day, week, or month");
+    throw badRequest("interval must be day, week, or month");
   }
   const included = postedLedgerTransactions(transactions, period, currency);
   const totals = cashFlowTotals(included, currency);
@@ -1108,7 +1109,7 @@ export function buildPortfolioSummary({
   retirementScope = "include",
 }) {
   if (!["include", "exclude", "only"].includes(retirementScope)) {
-    throw new TypeError(
+    throw badRequest(
       "retirementScope must be include, exclude, or only",
     );
   }
@@ -1431,7 +1432,7 @@ function canonicalBalanceGroup(value) {
   };
   const canonical = aliases[normalized] ?? normalized;
   if (!BALANCE_GROUPS.includes(canonical)) {
-    throw new TypeError(`Unsupported balance group override: ${value}`);
+    throw badRequest(`Unsupported balance group override: ${value}`);
   }
   return canonical;
 }

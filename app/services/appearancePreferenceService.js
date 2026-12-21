@@ -1,3 +1,4 @@
+import { badRequest } from "../httpError.js";
 export const DEFAULT_APPEARANCE_PREFERENCE = "system";
 export const APPEARANCE_PREFERENCES = Object.freeze([
   DEFAULT_APPEARANCE_PREFERENCE,
@@ -16,7 +17,7 @@ export function isAppearancePreference(value) {
 
 function assertAppearancePreference(value) {
   if (!isAppearancePreference(value)) {
-    throw new TypeError(
+    throw badRequest(
       "appearance must be exactly system, light, or dark",
     );
   }
@@ -25,7 +26,7 @@ function assertAppearancePreference(value) {
 
 function assertUserId(value) {
   if (typeof value !== "string" || !value.trim()) {
-    throw new TypeError("userId is required");
+    throw badRequest("userId is required");
   }
   return value;
 }
@@ -38,7 +39,7 @@ export class AppearancePreferenceService {
       typeof repository?.getUserAppearancePreference !== "function" ||
       typeof repository?.updateUserAppearancePreference !== "function"
     ) {
-      throw new TypeError(
+      throw badRequest(
         "An appearance preference repository is required.",
       );
     }
