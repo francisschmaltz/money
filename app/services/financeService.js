@@ -3576,7 +3576,7 @@ export class FinanceService {
         manualAssets: manualAssets.map(webManualAsset),
         accounts: flattenAccountGroups(
           accounts.data.groups,
-        ).map(webAccount),
+        ).map((account) => webAccount(account, this.#now())),
         transactionTags,
         transactionRules: cleanupRuleResult.rules,
         transactionCleanup,
@@ -3882,7 +3882,9 @@ export class FinanceService {
       return {
         ...base,
         overview: webOverview(overview.data),
-        accounts: flattenAccountGroups(accounts.data.groups).map(webAccount),
+        accounts: flattenAccountGroups(accounts.data.groups).map((account) =>
+          webAccount(account, this.#now()),
+        ),
         manualAssets: accounts.data.manual_assets.map(webManualAsset),
       };
     }
