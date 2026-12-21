@@ -1339,8 +1339,10 @@ h3 {
 }
 
 .card-total strong {
+  font-family: var(--font-display);
   font-size: var(--text-title2);
   font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
 .card-total > span {
@@ -1483,7 +1485,8 @@ h3 {
 }
 
 .tag,
-.status-pill {
+.status-pill,
+.category-classification {
   display: inline-flex;
   min-height: var(--control-height);
   align-items: center;
@@ -4149,8 +4152,10 @@ h3 {
   border-bottom: 0;
 }
 
+/* The checkbox centres on the name line, which a tag makes control-height. */
 .category-manager-row__select {
   display: grid;
+  min-height: var(--control-height);
   place-items: center;
 }
 
@@ -4182,25 +4187,19 @@ h3 {
 }
 
 .category-classification {
-  display: inline-flex;
   flex: 0 0 auto;
-  min-height: var(--control-height);
-  align-items: center;
-  padding: 0 var(--control-pad-x);
-  border-radius: var(--tag-radius);
-  background: var(--surface-muted);
-  color: var(--ink-soft);
-  font-size: var(--control-text);
-  font-weight: 600;
+  background-color: var(--surface-muted);
 }
 
 .category-classification--fixed {
-  background: var(--fixed-bg);
+  border-color: transparent;
+  background-color: var(--fixed-bg);
   color: var(--fixed-ink);
 }
 
 .category-classification--system {
-  background: var(--ink);
+  border-color: var(--ink);
+  background-color: var(--ink);
   color: var(--surface);
 }
 
@@ -8857,6 +8856,11 @@ svg {
   gap: 6px;
 }
 
+/* Apply sits beside the search field, so it takes the field's height. */
+.transaction-filter__actions .button {
+  min-height: var(--field-height);
+}
+
 .filter-chip {
   display: inline-flex;
   min-height: var(--control-height);
@@ -9276,7 +9280,14 @@ svg {
     flex-direction: column;
   }
 
-  .spending-detail-heading .card-total,
+  .spending-detail-heading .card-total {
+    align-items: flex-start;
+  }
+
+  .spending-detail-heading .card-total strong {
+    font-size: var(--text-title2);
+  }
+
   .spending-explorer-toolbar .card-note {
     text-align: left;
   }

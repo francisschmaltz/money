@@ -40,9 +40,18 @@ test("controls share one depth: border, bottom drop and sheen", async () => {
   assert.doesNotMatch(styles, /\.button:hover:not\(:disabled\) \{\s*transform/);
   assert.match(rule(".button--ghost"), /background-image: none;[\s\S]*box-shadow: none;/);
   // A tone or variant sets its fill with background-color, so the sheen stays.
-  for (const selector of [".button--dark", ".status-pill--good", ".status-pill--insight-failed"]) {
+  for (const selector of [
+    ".button--dark",
+    ".status-pill--good",
+    ".status-pill--insight-failed",
+    ".category-classification",
+    ".category-classification--fixed",
+    ".category-classification--system",
+  ]) {
     assert.doesNotMatch(rule(selector), /\bbackground:/, selector);
   }
+  // Category tags are tags: they share the tag rule rather than copy it.
+  assert.match(styles, /\.tag,\n\.status-pill,\n\.category-classification \{/);
 });
 
 test("Calibre is limited to display typography", async () => {
