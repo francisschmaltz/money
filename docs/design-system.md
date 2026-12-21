@@ -16,13 +16,15 @@ at weight 400 or 600.
 | Display  | `--text-display` | 40–56px     | Calibre | 700      | Money heroes (`.display-money`)       |
 | Title 1  | `--text-title1`  | 32–40px     | Calibre | 700      | Page titles (`h1`)                    |
 | Title 2  | `--text-title2`  | 24px        | Calibre | 700      | Section figures, summary headings     |
-| Title 3  | `--text-heading` | 18px        | Calibre | 700      | Card, dialog and section titles       |
+| Title 3  | `--text-heading` | 20px        | Calibre | 700      | Card, dialog and section titles       |
 | Body     | `--text-body`    | 14px        | System  | 400, 600 | Text, controls, small headings        |
 | Caption  | `--text-caption` | 12px        | System  | 400, 600 | Labels, metadata, notes               |
 
-Calibre draws about 10% smaller than the system font at the same size, so a
-Calibre Title 3 is 18px to sit one clear step above 14px body text.
-`--text-title3` (16px) is the same step for system-font figures.
+Calibre draws small: at the same size its x-height is about 16% smaller and
+its capitals about 13% smaller than the system font's (measured: 18px Calibre
+has 11.05px capitals, a 16px system figure 11.27px). So Calibre Title 3 is
+20px, which reads like a 17px system heading and sits one step above the 16px
+`--text-title3` used for system-font figures.
 
 - A heading smaller than Title 3 uses the system font at 600, never Calibre.
 - `strong` and `b` are 600. Only Calibre text is 700.

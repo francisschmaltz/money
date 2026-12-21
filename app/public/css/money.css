@@ -146,9 +146,10 @@
   --text-caption: 0.75rem;
   --text-body: 0.875rem;
   --text-title3: 1rem;
-  /* Calibre draws about 10% smaller than the system font, so Calibre titles
-     use 18px to read as the same step as a 16px system title. */
-  --text-heading: 1.125rem;
+  /* Calibre's x-height is about 16% smaller than the system font's: 18px
+     Calibre draws smaller than a 16px system figure. Title 3 is 20px, which
+     reads like a 17px system heading, one step above --text-title3. */
+  --text-heading: 1.25rem;
   --text-title2: 1.5rem;
   --text-title1: clamp(2rem, 1.5rem + 1.5vw, 2.5rem);
   --text-display: clamp(2.5rem, 1.75rem + 2.4vw, 3.5rem);
@@ -787,15 +788,16 @@ h3 {
   box-shadow: var(--shadow);
 }
 
+/* The heading and its action share a text baseline, whatever their sizes. */
 .card-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 24px;
 }
 
 .card-heading h2 {
-  margin-top: 4px;
+  margin-top: 0;
 }
 
 .selected-detail {
