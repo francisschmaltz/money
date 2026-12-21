@@ -9161,21 +9161,73 @@ export class PgFinanceRepository {
     workspaceId = DEFAULT_WORKSPACE_ID,
     streams,
   ) {
+    // One set-based write per step instead of four statements per stream.
+    // A repeated id keeps its last occurrence, as sequential upserts would.
+    const rows = JSON.stringify([
+      ...new Map(
+        streams.map((stream) => [
+          stream.id,
+          {
+            ...stream,
+            classification_signals: stream.classification_signals ?? {},
+            transaction_ids: stream.transaction_ids ?? [],
+          },
+        ]),
+      ).values(),
+    ]);
     await this.#withTransaction(async (client) => {
-      const activeIds = streams.map((stream) => stream.id);
       await client.query(
         `
           UPDATE recurring_streams
           SET status = 'canceled', updated_at = now()
           WHERE workspace_id = $1
             AND status IN ('active', 'resumed', 'irregular')
-            AND NOT (id = ANY($2::text[]))
+            AND NOT (id IN (
+              SELECT s.id FROM jsonb_to_recordset($2::jsonb) AS s(id text)
+            ))
         `,
-        [workspaceId, activeIds],
+        [workspaceId, rows],
       );
-      for (const stream of streams) {
-        const inheritedOverride = await client.query(
-          `
+      // A user's classification follows the charges: a stream inherits the
+      // override of its own id or of a stream on the same account that
+      // shared one of its transactions, read before any link is replaced.
+      await client.query(
+        `
+          WITH incoming AS (
+            SELECT *
+            FROM jsonb_to_recordset($2::jsonb) AS s(
+              id text, service_family text, display_name text,
+              stream_type text, cadence text, account_id text,
+              expected_amount_minor bigint, min_amount_minor bigint,
+              max_amount_minor bigint, monthly_equivalent_minor bigint,
+              currency_code text, first_seen_on date, last_seen_on date,
+              next_expected_on date, confidence_basis_points integer,
+              status text, classification_signals jsonb,
+              transaction_ids text[]
+            )
+          )
+          INSERT INTO recurring_streams (
+            id, workspace_id, service_family, display_name, stream_type,
+            cadence, account_id, expected_amount_minor, min_amount_minor,
+            max_amount_minor, monthly_equivalent_minor, currency_code,
+            first_seen_on, last_seen_on, next_expected_on,
+            confidence_basis_points, status, classification_signals,
+            stream_type_override, override_source_finding_id,
+            override_updated_by, override_updated_at
+          )
+          SELECT
+            s.id, $1, s.service_family, s.display_name, s.stream_type,
+            s.cadence, s.account_id, s.expected_amount_minor,
+            s.min_amount_minor, s.max_amount_minor,
+            s.monthly_equivalent_minor, s.currency_code, s.first_seen_on,
+            s.last_seen_on, s.next_expected_on, s.confidence_basis_points,
+            s.status, s.classification_signals,
+            inherited.stream_type_override,
+            inherited.override_source_finding_id,
+            inherited.override_updated_by,
+            inherited.override_updated_at
+          FROM incoming s
+          LEFT JOIN LATERAL (
             SELECT
               r.stream_type_override,
               r.override_source_finding_id,
@@ -9185,108 +9237,64 @@ export class PgFinanceRepository {
             WHERE r.workspace_id = $1
               AND r.stream_type_override IS NOT NULL
               AND (
-                r.id = $2
+                r.id = s.id
                 OR (
-                  r.account_id IS NOT DISTINCT FROM $3
+                  r.account_id IS NOT DISTINCT FROM s.account_id
                   AND EXISTS (
                     SELECT 1
                     FROM recurring_stream_transactions rst
                     WHERE rst.stream_id = r.id
-                      AND rst.transaction_id = ANY($4::text[])
+                      AND rst.transaction_id = ANY(s.transaction_ids)
                   )
                 )
               )
             ORDER BY
-              (r.id = $2) DESC,
+              (r.id = s.id) DESC,
               r.override_updated_at DESC NULLS LAST,
               r.updated_at DESC
             LIMIT 1
-          `,
-          [
-            workspaceId,
-            stream.id,
-            stream.account_id,
-            stream.transaction_ids ?? [],
-          ],
-        );
-        const override = inheritedOverride.rows[0] ?? {};
-        await client.query(
-          `
-            INSERT INTO recurring_streams (
-              id, workspace_id, service_family, display_name, stream_type,
-              cadence, account_id, expected_amount_minor, min_amount_minor,
-              max_amount_minor, monthly_equivalent_minor, currency_code,
-              first_seen_on, last_seen_on, next_expected_on,
-              confidence_basis_points, status, classification_signals,
-              stream_type_override, override_source_finding_id,
-              override_updated_by, override_updated_at
-            )
-            VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9,
-              $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb,
-              $19, $20, $21, $22
-            )
-            ON CONFLICT (id) DO UPDATE SET
-              display_name = EXCLUDED.display_name,
-              stream_type = EXCLUDED.stream_type,
-              cadence = EXCLUDED.cadence,
-              account_id = EXCLUDED.account_id,
-              expected_amount_minor = EXCLUDED.expected_amount_minor,
-              min_amount_minor = EXCLUDED.min_amount_minor,
-              max_amount_minor = EXCLUDED.max_amount_minor,
-              monthly_equivalent_minor = EXCLUDED.monthly_equivalent_minor,
-              last_seen_on = EXCLUDED.last_seen_on,
-              next_expected_on = EXCLUDED.next_expected_on,
-              confidence_basis_points = EXCLUDED.confidence_basis_points,
-              classification_signals = EXCLUDED.classification_signals,
-              status = CASE
-                WHEN recurring_streams.status = 'canceled'
-                  AND EXCLUDED.status IN ('active', 'irregular')
-                  THEN 'resumed'
-                ELSE EXCLUDED.status
-              END,
-              updated_at = now()
-          `,
-          [
-            stream.id,
-            workspaceId,
-            stream.service_family,
-            stream.display_name,
-            stream.stream_type,
-            stream.cadence,
-            stream.account_id,
-            stream.expected_amount_minor,
-            stream.min_amount_minor,
-            stream.max_amount_minor,
-            stream.monthly_equivalent_minor,
-            stream.currency_code,
-            stream.first_seen_on,
-            stream.last_seen_on,
-            stream.next_expected_on,
-            stream.confidence_basis_points,
-            stream.status,
-            JSON.stringify(stream.classification_signals ?? {}),
-            override.stream_type_override ?? null,
-            override.override_source_finding_id ?? null,
-            override.override_updated_by ?? null,
-            override.override_updated_at ?? null,
-          ],
-        );
-        await client.query(
-          "DELETE FROM recurring_stream_transactions WHERE stream_id = $1",
-          [stream.id],
-        );
-        if (stream.transaction_ids?.length) {
-          await client.query(
-            `
-              INSERT INTO recurring_stream_transactions (stream_id, transaction_id)
-              SELECT $1, unnest($2::text[])
-              ON CONFLICT DO NOTHING
-            `,
-            [stream.id, stream.transaction_ids],
-          );
-        }
-      }
+          ) inherited ON true
+          ON CONFLICT (id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            stream_type = EXCLUDED.stream_type,
+            cadence = EXCLUDED.cadence,
+            account_id = EXCLUDED.account_id,
+            expected_amount_minor = EXCLUDED.expected_amount_minor,
+            min_amount_minor = EXCLUDED.min_amount_minor,
+            max_amount_minor = EXCLUDED.max_amount_minor,
+            monthly_equivalent_minor = EXCLUDED.monthly_equivalent_minor,
+            last_seen_on = EXCLUDED.last_seen_on,
+            next_expected_on = EXCLUDED.next_expected_on,
+            confidence_basis_points = EXCLUDED.confidence_basis_points,
+            classification_signals = EXCLUDED.classification_signals,
+            status = CASE
+              WHEN recurring_streams.status = 'canceled'
+                AND EXCLUDED.status IN ('active', 'irregular')
+                THEN 'resumed'
+              ELSE EXCLUDED.status
+            END,
+            updated_at = now()
+        `,
+        [workspaceId, rows],
+      );
+      await client.query(
+        `
+          DELETE FROM recurring_stream_transactions
+          WHERE stream_id IN (
+            SELECT s.id FROM jsonb_to_recordset($1::jsonb) AS s(id text)
+          )
+        `,
+        [rows],
+      );
+      await client.query(
+        `
+          INSERT INTO recurring_stream_transactions (stream_id, transaction_id)
+          SELECT s.id, unnest(s.transaction_ids)
+          FROM jsonb_to_recordset($1::jsonb) AS s(id text, transaction_ids text[])
+          ON CONFLICT DO NOTHING
+        `,
+        [rows],
+      );
     });
   }
 
@@ -9985,68 +9993,88 @@ export class PgFinanceRepository {
         `,
         [workspaceId, family],
       );
-      for (const finding of findings) {
-        if (deletedFindingIds.has(finding.id)) continue;
-        const findingKey = finding.finding_key ?? finding.id;
-        const preference = preferences.get(findingKey);
-        await client.query(
-          `
-            INSERT INTO insight_findings (
-              id, workspace_id, finding_key, family, finding_type, severity,
-              title, explanation, period_start, period_end, metrics, rule,
-              confidence_basis_points, evidence, actions, generated_at,
-              data_as_of, state, is_current, retired_at,
-              state_changed_at, state_changed_by
-            )
-            VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-              $11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb,
-              $16, $17, $18, true, NULL, $19, $20
-            )
-            ON CONFLICT (id) DO UPDATE SET
-              finding_key = EXCLUDED.finding_key,
-              severity = EXCLUDED.severity,
-              title = EXCLUDED.title,
-              explanation = EXCLUDED.explanation,
-              period_start = EXCLUDED.period_start,
-              period_end = EXCLUDED.period_end,
-              metrics = EXCLUDED.metrics,
-              rule = EXCLUDED.rule,
-              confidence_basis_points = EXCLUDED.confidence_basis_points,
-              evidence = EXCLUDED.evidence,
-              actions = EXCLUDED.actions,
-              generated_at = EXCLUDED.generated_at,
-              data_as_of = EXCLUDED.data_as_of,
-              is_current = true,
-              retired_at = NULL,
-              state = insight_findings.state,
-              state_changed_at = insight_findings.state_changed_at,
-              state_changed_by = insight_findings.state_changed_by
-          `,
-          [
-            finding.id,
-            workspaceId,
-            findingKey,
-            family,
-            finding.type,
-            finding.severity,
-            finding.title,
-            finding.explanation,
-            finding.period_start ?? null,
-            finding.period_end ?? null,
-            JSON.stringify(finding.metrics ?? {}),
-            JSON.stringify(finding.rule ?? {}),
-            finding.confidence_basis_points,
-            JSON.stringify(finding.evidence ?? []),
-            JSON.stringify(finding.actions ?? []),
-            finding.generated_at,
-            finding.data_as_of,
-            preference?.disposition ?? "active",
-            preference ? dateValue(preference.updated_at) : null,
-            preference?.updated_by ?? null,
-          ],
-        );
-      }
+      // One insert for the whole family; a repeated id keeps its last row.
+      const rows = [
+        ...new Map(
+          findings
+            .filter((finding) => !deletedFindingIds.has(finding.id))
+            .map((finding) => {
+              const findingKey = finding.finding_key ?? finding.id;
+              const preference = preferences.get(findingKey);
+              return [
+                finding.id,
+                {
+                  id: finding.id,
+                  finding_key: findingKey,
+                  finding_type: finding.type,
+                  severity: finding.severity,
+                  title: finding.title,
+                  explanation: finding.explanation,
+                  period_start: finding.period_start ?? null,
+                  period_end: finding.period_end ?? null,
+                  metrics: finding.metrics ?? {},
+                  rule: finding.rule ?? {},
+                  confidence_basis_points: finding.confidence_basis_points,
+                  evidence: finding.evidence ?? [],
+                  actions: finding.actions ?? [],
+                  generated_at: dateValue(finding.generated_at),
+                  data_as_of: dateValue(finding.data_as_of),
+                  state: preference?.disposition ?? "active",
+                  state_changed_at: preference
+                    ? dateValue(preference.updated_at)
+                    : null,
+                  state_changed_by: preference?.updated_by ?? null,
+                },
+              ];
+            }),
+        ).values(),
+      ];
+      if (!rows.length) return;
+      await client.query(
+        `
+          INSERT INTO insight_findings (
+            id, workspace_id, finding_key, family, finding_type, severity,
+            title, explanation, period_start, period_end, metrics, rule,
+            confidence_basis_points, evidence, actions, generated_at,
+            data_as_of, state, is_current, retired_at,
+            state_changed_at, state_changed_by
+          )
+          SELECT
+            f.id, $1, f.finding_key, $2, f.finding_type, f.severity,
+            f.title, f.explanation, f.period_start, f.period_end, f.metrics,
+            f.rule, f.confidence_basis_points, f.evidence, f.actions,
+            f.generated_at, f.data_as_of, f.state, true, NULL,
+            f.state_changed_at, f.state_changed_by
+          FROM jsonb_to_recordset($3::jsonb) AS f(
+            id text, finding_key text, finding_type text, severity text,
+            title text, explanation text, period_start date, period_end date,
+            metrics jsonb, rule jsonb, confidence_basis_points integer,
+            evidence jsonb, actions jsonb, generated_at timestamptz,
+            data_as_of timestamptz, state text, state_changed_at timestamptz,
+            state_changed_by text
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            finding_key = EXCLUDED.finding_key,
+            severity = EXCLUDED.severity,
+            title = EXCLUDED.title,
+            explanation = EXCLUDED.explanation,
+            period_start = EXCLUDED.period_start,
+            period_end = EXCLUDED.period_end,
+            metrics = EXCLUDED.metrics,
+            rule = EXCLUDED.rule,
+            confidence_basis_points = EXCLUDED.confidence_basis_points,
+            evidence = EXCLUDED.evidence,
+            actions = EXCLUDED.actions,
+            generated_at = EXCLUDED.generated_at,
+            data_as_of = EXCLUDED.data_as_of,
+            is_current = true,
+            retired_at = NULL,
+            state = insight_findings.state,
+            state_changed_at = insight_findings.state_changed_at,
+            state_changed_by = insight_findings.state_changed_by
+        `,
+        [workspaceId, family, JSON.stringify(rows)],
+      );
     });
   }
 

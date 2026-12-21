@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { PgFinanceRepository } from "../app/db/financeRepository.js";
+import { testDatabase } from "./support/database.js";
 
 function fakePool(handler = async () => ({ rows: [] })) {
   const calls = [];
@@ -79,171 +80,185 @@ function generatedFinding(overrides = {}) {
   };
 }
 
-test("nightly insight replacement retires history and applies sticky preferences", async () => {
-  const db = fakePool(async (sql) => {
-    if (sql.includes("FROM insight_finding_preferences")) {
-      return {
-        rows: [
-          {
-            finding_key: "pattern-dining",
-            disposition: "bad",
-            updated_by: "user-1",
-            updated_at: "2026-07-26T10:00:00.000Z",
-          },
-        ],
-      };
-    }
-    return { rows: [] };
-  });
-  const repository = new PgFinanceRepository(db.pool);
+test("nightly insight replacement retires history, applies sticky preferences and keeps deletions", async (context) => {
+  const { pool, cleanup } = await testDatabase(context);
+  const workspace = `insights_${process.pid}`;
+  const user = `${workspace}_user`;
+  cleanup(() => pool.query("DELETE FROM workspaces WHERE id = $1", [workspace]));
+  await pool.query("INSERT INTO workspaces (id, name) VALUES ($1, 'Insights')", [workspace]);
+  await pool.query(
+    "INSERT INTO users (id, display_name, email) VALUES ($1, 'User', $1 || '@example.com')",
+    [user],
+  );
+  const repository = new PgFinanceRepository(pool);
+  await repository.replaceInsightFindings(workspace, "weekly", [
+    generatedFinding({ id: `${workspace}_old`, finding_key: "pattern-old" }),
+  ]);
+  await pool.query(
+    `INSERT INTO insight_finding_preferences
+       (workspace_id, finding_key, disposition, updated_by, updated_at)
+     VALUES ($1, 'pattern-dining', 'bad', $2, '2026-07-26T10:00:00Z')`,
+    [workspace, user],
+  );
+  await pool.query(
+    `INSERT INTO insight_finding_events
+       (id, workspace_id, finding_id, finding_key, family, finding_type,
+        action, from_state)
+     VALUES ($1 || '_event', $1, $1 || '_deleted', 'pattern-dining',
+             'weekly', 'spend_less', 'delete', 'active')`,
+    [workspace],
+  );
 
-  await repository.replaceInsightFindings("shared", "weekly", [
-    generatedFinding(),
+  await repository.replaceInsightFindings(workspace, "weekly", [
+    generatedFinding({ id: `${workspace}_deleted` }),
     generatedFinding({
-      id: "finding-other",
+      id: `${workspace}_next`,
+      period_start: "2026-07-21",
+      period_end: "2026-07-28",
+    }),
+    generatedFinding({
+      id: `${workspace}_fees`,
       finding_key: "pattern-fees",
       type: "better_habits",
     }),
   ]);
 
-  assert.equal(
-    db.calls.some((call) =>
-      call.sql.startsWith("DELETE FROM insight_findings"),
-    ),
-    false,
+  const { rows } = await pool.query(
+    `SELECT id, state, is_current, retired_at IS NOT NULL AS retired,
+            state_changed_by, period_start::text
+     FROM insight_findings
+     WHERE workspace_id = $1
+     ORDER BY id`,
+    [workspace],
   );
-  const retire = db.calls.find((call) =>
-    call.sql.startsWith("UPDATE insight_findings SET is_current = false"),
+  assert.deepEqual(
+    rows.map((row) => ({ ...row, id: row.id.slice(workspace.length + 1) })),
+    [
+      { id: "fees", state: "active", is_current: true, retired: false, state_changed_by: null, period_start: "2026-07-20" },
+      { id: "next", state: "bad", is_current: true, retired: false, state_changed_by: user, period_start: "2026-07-21" },
+      { id: "old", state: "active", is_current: false, retired: true, state_changed_by: null, period_start: "2026-07-20" },
+    ],
   );
-  assert.deepEqual(retire?.params, ["shared", "weekly"]);
-  assert.match(retire.sql, /retired_at = COALESCE\(retired_at, now\(\)\)/);
-
-  const inserts = db.calls.filter((call) =>
-    call.sql.startsWith("INSERT INTO insight_findings"),
-  );
-  assert.equal(inserts.length, 2);
-  assert.equal(inserts[0].params[2], "pattern-dining");
-  assert.equal(inserts[0].params[17], "bad");
-  assert.equal(inserts[0].params[19], "user-1");
-  assert.equal(inserts[1].params[17], "active");
-  assert.match(inserts[0].sql, /is_current = true/);
-  assert.match(inserts[0].sql, /retired_at = NULL/);
 });
 
-test("recurring replacement refreshes detector signals and inherits an override across stream IDs", async () => {
-  const db = fakePool(async (sql) => {
-    if (
-      sql.startsWith("SELECT r.stream_type_override") &&
-      sql.includes("FROM recurring_streams r")
-    ) {
-      return {
-        rows: [
-          {
-            stream_type_override: "subscription",
-            override_source_finding_id: null,
-            override_updated_by: "admin-1",
-            override_updated_at: "2026-07-26T10:00:00.000Z",
-          },
-        ],
-      };
-    }
-    return { rows: [] };
+test("recurring replacement refreshes streams and carries an override to a new stream ID", async (context) => {
+  const { pool, cleanup } = await testDatabase(context);
+  const workspace = `recurring_${process.pid}`;
+  cleanup(() => pool.query("DELETE FROM workspaces WHERE id = $1", [workspace]));
+  await pool.query("INSERT INTO workspaces (id, name) VALUES ($1, 'Recurring')", [workspace]);
+  await pool.query(
+    "INSERT INTO users (id, display_name, email) VALUES ($1 || '_admin', 'Admin', $1 || '@example.com')",
+    [workspace],
+  );
+  await pool.query(
+    `INSERT INTO finance_connections
+       (id, workspace_id, provider, ingestion_method, freshness_mode, status)
+     VALUES ($1 || '_conn', $1, 'plaid', 'plaid', 'automatic', 'active')`,
+    [workspace],
+  );
+  await pool.query(
+    `INSERT INTO accounts (id, workspace_id, connection_id, provider_account_id, name, type)
+     VALUES ($1 || '_acct', $1, $1 || '_conn', 'pa', 'Card', 'credit')`,
+    [workspace],
+  );
+  const id = (suffix) => `${workspace}_${suffix}`;
+  for (const suffix of ["t1", "t2", "t3"]) {
+    await pool.query(
+      `INSERT INTO transactions
+         (id, workspace_id, account_id, provider_transaction_id, name,
+          amount_minor, posted_on, cash_flow_role)
+       VALUES ($1, $2, $2 || '_acct', $1, 'Shell Oil', -5000, '2026-04-01', 'spending')`,
+      [id(suffix), workspace],
+    );
+  }
+  const stream = (suffix, transactionIds, overrides = {}) => ({
+    id: id(suffix),
+    service_family: "shell oil",
+    display_name: "Shell Oil",
+    stream_type: "bill",
+    cadence: "monthly",
+    account_id: id("acct"),
+    expected_amount_minor: 5_000,
+    min_amount_minor: 4_900,
+    max_amount_minor: 5_100,
+    monthly_equivalent_minor: 5_000,
+    currency_code: "USD",
+    first_seen_on: "2026-01-01",
+    last_seen_on: "2026-04-01",
+    next_expected_on: "2026-05-01",
+    confidence_basis_points: 9_000,
+    status: "active",
+    classification_signals: {},
+    transaction_ids: transactionIds.map(id),
+    ...overrides,
   });
-  const repository = new PgFinanceRepository(db.pool);
+  const repository = new PgFinanceRepository(pool);
+  await repository.replaceRecurringStreams(workspace, [
+    stream("old", ["t1", "t2"]),
+    stream("back", []),
+  ]);
+  await pool.query(
+    `UPDATE recurring_streams
+     SET stream_type_override = 'subscription',
+         override_updated_by = $2,
+         override_updated_at = '2026-07-26T10:00:00Z'
+     WHERE id = $1`,
+    [id("old"), id("admin")],
+  );
+  await pool.query("UPDATE recurring_streams SET status = 'canceled' WHERE id = $1", [id("back")]);
 
-  await repository.replaceRecurringStreams("shared", [
-    {
-      id: "stream-1",
-      service_family: "shell oil",
-      display_name: "Shell Oil",
-      stream_type: "frequent_spending",
-      cadence: "monthly",
-      account_id: "account-1",
-      expected_amount_minor: 5_000,
-      min_amount_minor: 4_900,
-      max_amount_minor: 5_100,
-      monthly_equivalent_minor: 5_000,
-      currency_code: "USD",
-      first_seen_on: "2026-01-01",
-      last_seen_on: "2026-04-01",
-      next_expected_on: "2026-05-01",
-      confidence_basis_points: 9_000,
-      status: "active",
+  await repository.replaceRecurringStreams(workspace, [
+    stream("new", ["t2", "t3"], { display_name: "Stale" }),
+    stream("new", ["t2", "t3"], {
       classification_signals: { hard_negative: true },
-      transaction_ids: ["txn-1"],
-    },
-  ]);
-
-  const insert = db.calls.find((call) =>
-    call.sql.startsWith("INSERT INTO recurring_streams"),
-  );
-  assert.equal(insert.params[17], JSON.stringify({ hard_negative: true }));
-  assert.deepEqual(insert.params.slice(18), [
-    "subscription",
-    null,
-    "admin-1",
-    "2026-07-26T10:00:00.000Z",
-  ]);
-  assert.match(
-    insert.sql,
-    /classification_signals = EXCLUDED\.classification_signals/,
-  );
-  assert.doesNotMatch(
-    insert.sql,
-    /stream_type_override = EXCLUDED\.stream_type_override/,
-  );
-  const overrideLookup = db.calls.find((call) =>
-    call.sql.startsWith("SELECT r.stream_type_override"),
-  );
-  assert.deepEqual(overrideLookup.params, [
-    "shared",
-    "stream-1",
-    "account-1",
-    ["txn-1"],
-  ]);
-});
-
-test("nightly replacement keeps a deleted occurrence tombstoned without suppressing a future period", async () => {
-  const db = fakePool(async (sql) => {
-    if (sql.includes("FROM insight_finding_preferences")) {
-      return { rows: [] };
-    }
-    if (
-      sql.startsWith("SELECT DISTINCT finding_id") &&
-      sql.includes("action = 'delete'")
-    ) {
-      return { rows: [{ finding_id: "finding-deleted" }] };
-    }
-    return { rows: [] };
-  });
-  const repository = new PgFinanceRepository(db.pool);
-
-  await repository.replaceInsightFindings("shared", "weekly", [
-    generatedFinding({
-      id: "finding-deleted",
-      finding_key: "pattern-dining",
     }),
-    generatedFinding({
-      id: "finding-next-period",
-      finding_key: "pattern-dining",
-      period_start: "2026-07-21",
-      period_end: "2026-07-28",
-    }),
+    stream("back", ["t1"]),
   ]);
 
-  const tombstones = db.calls.find((call) =>
-    call.sql.startsWith("SELECT DISTINCT finding_id"),
+  const { rows } = await pool.query(
+    `SELECT r.id, r.display_name, r.status, r.stream_type_override,
+            r.override_updated_by, r.classification_signals,
+            array_agg(rst.transaction_id ORDER BY rst.transaction_id)
+              FILTER (WHERE rst.transaction_id IS NOT NULL) AS transaction_ids
+     FROM recurring_streams r
+     LEFT JOIN recurring_stream_transactions rst ON rst.stream_id = r.id
+     WHERE r.workspace_id = $1
+     GROUP BY r.id
+     ORDER BY r.id`,
+    [workspace],
   );
-  assert.deepEqual(tombstones.params, [
-    "shared",
-    ["finding-deleted", "finding-next-period"],
-  ]);
-  const inserts = db.calls.filter((call) =>
-    call.sql.startsWith("INSERT INTO insight_findings"),
+  assert.deepEqual(
+    rows.map((row) => ({ ...row, id: row.id.slice(workspace.length + 1) })),
+    [
+      {
+        id: "back",
+        display_name: "Shell Oil",
+        status: "resumed",
+        stream_type_override: null,
+        override_updated_by: null,
+        classification_signals: {},
+        transaction_ids: [id("t1")],
+      },
+      {
+        id: "new",
+        display_name: "Shell Oil",
+        status: "active",
+        stream_type_override: "subscription",
+        override_updated_by: id("admin"),
+        classification_signals: { hard_negative: true },
+        transaction_ids: [id("t2"), id("t3")],
+      },
+      {
+        id: "old",
+        display_name: "Shell Oil",
+        status: "canceled",
+        stream_type_override: "subscription",
+        override_updated_by: id("admin"),
+        classification_signals: {},
+        transaction_ids: [id("t1"), id("t2")],
+      },
+    ],
   );
-  assert.equal(inserts.length, 1);
-  assert.equal(inserts[0].params[0], "finding-next-period");
-  assert.equal(inserts[0].params[2], "pattern-dining");
 });
 
 test("insight finding reads separate active and archive scopes", async () => {
