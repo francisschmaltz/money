@@ -15,7 +15,7 @@ test("Format Rules keeps amount and cleanup controls compact", async () => {
   );
   assert.match(
     styles,
-    /\.cleanup-rule-form__amount-toggle input\[type="checkbox"\]\s*\{[\s\S]*?width:\s*17px;[\s\S]*?min-height:\s*0;/,
+    /:where\(input\[type="checkbox"\], input\[type="radio"\]\)\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/,
   );
   assert.match(
     styles,
@@ -41,15 +41,16 @@ test("Calibre is limited to display typography", async () => {
   );
   assert.match(
     styles,
-    /h3,\s*h4\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*600;/,
+    /h3,\s*h4\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*700;/,
   );
   assert.match(
     styles,
-    /\.eyebrow,\s*\.card-kicker\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*400;/,
+    /\.brand\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*700;/,
   );
-  assert.match(
+  assert.match(styles, /b,\s*strong\s*\{\s*font-weight:\s*600;\s*\}/);
+  assert.doesNotMatch(
     styles,
-    /\.brand\s*\{[^}]*font-family:\s*var\(--font-display\);[^}]*font-weight:\s*600;/,
+    /\.eyebrow,\s*\.card-kicker\s*\{[^}]*font-family:\s*var\(--font-display\)/,
   );
   assert.match(styles, /body\s*\{[^}]*font-family:\s*var\(--font-system\);/);
 });
@@ -327,7 +328,7 @@ test("future equity keeps the standard card spacing", async () => {
 
   assert.match(
     money,
-    /\.future-equity-card\s*\{[^}]*margin-top:\s*18px;/,
+    /\.future-equity-card\s*\{[^}]*margin-top:\s*16px;/,
   );
 });
 

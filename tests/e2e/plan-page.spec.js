@@ -335,8 +335,8 @@ test("Plan reflows budget data without widening the mobile page", async ({
   const firstToggle = page.locator(".budget-tree-toggle").first();
   if (await firstToggle.count()) {
     const toggleBox = await firstToggle.boundingBox();
-    expect(toggleBox?.width).toBeGreaterThanOrEqual(44);
-    expect(toggleBox?.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round(toggleBox?.width ?? 0)).toBe(28);
+    expect(Math.round(toggleBox?.height ?? 0)).toBe(28);
   }
 
   await page.goto("/plan?edit_budget=1");
@@ -379,8 +379,8 @@ test("Plan reflows budget data without widening the mobile page", async ({
     };
   });
   expect(metrics).toEqual({
-    width: 18,
-    height: 18,
+    width: 16,
+    height: 16,
     adjacent: true,
   });
   await expect(checkbox).toBeVisible();

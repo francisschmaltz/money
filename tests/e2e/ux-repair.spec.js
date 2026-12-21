@@ -292,7 +292,10 @@ test.describe("@ux-stress Money UX repair", () => {
           applyLeft: applyBounds.left,
           tabOrder,
           controls: controls.map((control) => {
-            const controlBounds = control.getBoundingClientRect();
+            const controlBounds = (
+              control.closest(".transaction-filter__search-control") ??
+              control
+            ).getBoundingClientRect();
             return {
               name:
                 control.getAttribute("name") ||
@@ -332,9 +335,9 @@ test.describe("@ux-stress Money UX repair", () => {
           `${control.name} escaped the filter at ${width}px`,
         ).toBeLessThanOrEqual(metrics.right + 1);
         expect(
-          control.height,
-          `${control.name} is too small at ${width}px`,
-        ).toBeGreaterThanOrEqual(43);
+          Math.round(control.height),
+          `${control.name} is off the control size at ${width}px`,
+        ).toBe(28);
       }
 
       if (width >= 641) {
@@ -348,7 +351,7 @@ test.describe("@ux-stress Money UX repair", () => {
     }
   });
 
-  test("header search keeps its shortcut on desktop and becomes a 44px mobile target", async ({
+  test("header search keeps its shortcut on desktop and becomes an icon button on mobile", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 800 });
@@ -377,8 +380,8 @@ test.describe("@ux-stress Money UX repair", () => {
       };
     });
     const desktopGeometry = await geometry();
-    expect(desktopGeometry.width).toBeGreaterThan(44);
-    expect(desktopGeometry.height).toBe(44);
+    expect(desktopGeometry.width).toBeGreaterThan(28);
+    expect(desktopGeometry.height).toBe(28);
     expect(desktopGeometry.shortcutDisplay).not.toBe("none");
     expect(desktopGeometry.childrenContained).toBe(true);
     await search.hover();
@@ -388,8 +391,8 @@ test.describe("@ux-stress Money UX repair", () => {
 
     await page.setViewportSize({ width: 390, height: 800 });
     const mobileGeometry = await geometry();
-    expect(mobileGeometry.width).toBe(44);
-    expect(mobileGeometry.height).toBe(44);
+    expect(mobileGeometry.width).toBe(28);
+    expect(mobileGeometry.height).toBe(28);
     expect(mobileGeometry.shortcutDisplay).toBe("none");
     expect(mobileGeometry.childrenContained).toBe(true);
   });
@@ -456,10 +459,13 @@ test.describe("@ux-stress Money UX repair", () => {
     await expect(merchantGroup).toBeVisible();
     for (const control of [categoryGroup, merchantGroup]) {
       expect(
-        await control.evaluate(
-          (element) => element.getBoundingClientRect().height,
+        await control.evaluate((element) =>
+          Math.round(
+            element.closest(".spending-group-control").getBoundingClientRect()
+              .height,
+          ),
         ),
-      ).toBeGreaterThanOrEqual(43);
+      ).toBe(28);
     }
 
     await merchantGroup.click();
@@ -513,10 +519,10 @@ test.describe("@ux-stress Money UX repair", () => {
     );
     await expect(resetControl).toBeVisible();
     expect(
-      await resetControl.evaluate(
-        (element) => element.getBoundingClientRect().height,
+      await resetControl.evaluate((element) =>
+        Math.round(element.getBoundingClientRect().height),
       ),
-    ).toBeGreaterThanOrEqual(43);
+    ).toBe(28);
     expect(new URL(page.url()).searchParams.has("q")).toBe(false);
 
     await page.goBack();
@@ -648,7 +654,7 @@ test.describe("@ux-stress Money UX repair", () => {
     }
   });
 
-  test("portfolio timeframe is compact on desktop and scrollable with 44px targets on mobile", async ({
+  test("portfolio timeframe keeps one compact size and fits on mobile", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1024, height: 900 });
@@ -689,7 +695,9 @@ test.describe("@ux-stress Money UX repair", () => {
       const controlBounds = control.getBoundingClientRect();
       const activeBounds = activeOption.getBoundingClientRect();
       return {
-        overflowX: getComputedStyle(control).overflowX,
+        contained:
+          controlBounds.left >= 0 &&
+          controlBounds.right <= document.documentElement.clientWidth,
         optionHeights: [...control.querySelectorAll("a")].map(
           (option) => option.getBoundingClientRect().height,
         ),
@@ -698,8 +706,12 @@ test.describe("@ux-stress Money UX repair", () => {
           activeBounds.right <= controlBounds.right + 1,
       };
     });
-    expect(["auto", "scroll"]).toContain(geometry.overflowX);
-    expect(geometry.optionHeights.every((height) => height >= 44)).toBe(true);
+    expect(geometry.contained).toBe(true);
+    expect(
+      geometry.optionHeights.every(
+        (height) => height === desktopGeometry.optionHeight,
+      ),
+    ).toBe(true);
     expect(geometry.activeVisible).toBe(true);
 
     await timeframe.getByRole("link", { name: "1M" }).click();
