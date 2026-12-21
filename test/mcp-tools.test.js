@@ -436,6 +436,37 @@ test("list accounts returns rows and pagination without household summaries", as
   }
 });
 
+test("a page too large for one envelope comes back smaller, never as an error", async () => {
+  const limits = [];
+  const service = makeFinanceService({
+    async listTransactions(input) {
+      limits.push(input.limit);
+      return {
+        data: {
+          transactions: Array.from({ length: input.limit }, (_, index) => ({
+            id: `transaction_${index}`,
+            date: "2026-07-26",
+            merchant: "x".repeat(2_000),
+            amount: { amount_minor: -100, currency: "USD" },
+          })),
+          page_info: { has_more: true, next_cursor: "cursor_next" },
+        },
+        data_as_of: NOW,
+      };
+    },
+  });
+
+  const result = await captureRegisteredTools(service)
+    .get("list_transactions")
+    .callback({ limit: 25 });
+
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(limits, [25, 12, 6]);
+  assert.equal(result.structuredContent.data.transactions.length, 6);
+  assert.equal(result.structuredContent.data.page_info.has_more, true);
+  assert.equal(result.structuredContent.warnings.at(-1).code, "page_reduced");
+});
+
 test("passes parsed defaults and filters to the matching service method", async () => {
   let received;
   const service = makeFinanceService({
@@ -905,7 +936,7 @@ test("accepts every real FinanceService wrapper and translates MCP filters", asy
     endOn: "2026-07-27",
     includePending: false,
     status: "posted",
-    limit: 20,
+    limit: 10,
   });
   assert.deepEqual(
     transactionResult.structuredContent.data.transactions.map(

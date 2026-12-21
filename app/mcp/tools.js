@@ -9,7 +9,10 @@ import {
   createFinanceErrorEnvelope,
   createFinanceToolResult,
 } from "./envelope.js";
-import { normalizeFinanceMcpError } from "./errors.js";
+import {
+  FINANCE_MCP_ERROR_CODES,
+  normalizeFinanceMcpError,
+} from "./errors.js";
 import {
   FINANCE_TOOL_INPUT_SCHEMAS,
   FINANCE_TOOL_OUTPUT_SCHEMAS,
@@ -533,6 +536,18 @@ function prepareServiceResult(
   };
 }
 
+// Cursor-paged tools return a smaller page, never an error, when a page of
+// unusually large rows would exceed the envelope cap.
+const PAGED_TOOLS = new Set([
+  "list_accounts",
+  "list_transactions",
+  "list_recurring_payments",
+]);
+
+function isTooLarge(error) {
+  return error?.code === FINANCE_MCP_ERROR_CODES.RESULT_TOO_LARGE;
+}
+
 function toolHandler({
   toolName,
   financeService,
@@ -548,53 +563,25 @@ function toolHandler({
     try {
       const parsedInput = parseFinanceToolInput(toolName, input);
       generatedAt = now();
-      const financePromise = financeService[serviceMethod](
-        serviceInput(toolName, parsedInput),
-      );
-      let rawServiceResult;
-      let planningResult = null;
-      if (toolName === "get_finance_overview") {
-        const [financeRead, planningRead] = await Promise.allSettled([
-          financePromise,
-          planningService?.getSafeToSpend?.() ??
-            Promise.reject(new Error("Planning service unavailable.")),
-        ]);
-        if (financeRead.status === "rejected") {
-          throw financeRead.reason;
+      for (let limit = parsedInput.limit; ; limit = Math.floor(limit / 2)) {
+        const reduced = limit !== parsedInput.limit;
+        try {
+          return await cardResult(
+            reduced ? { ...parsedInput, limit } : parsedInput,
+            generatedAt,
+            reduced
+              ? [{
+                  code: "page_reduced",
+                  message: `Returned at most ${limit} items instead of ${parsedInput.limit} to stay within the response size limit. Follow next_cursor for the rest.`,
+                }]
+              : [],
+          );
+        } catch (error) {
+          if (!PAGED_TOOLS.has(toolName) || !isTooLarge(error) || limit <= 1) {
+            throw error;
+          }
         }
-        rawServiceResult = financeRead.value;
-        planningResult =
-          planningRead.status === "fulfilled"
-            ? planningRead.value
-            : null;
-      } else {
-        rawServiceResult = await financePromise;
       }
-      const serviceResult = prepareServiceResult(
-        toolName,
-        rawServiceResult,
-        parsedInput,
-        planningResult,
-      );
-      const cardServiceResult = {
-        ...serviceResult,
-        data: financeCardValue(serviceResult?.data ?? {}),
-      };
-      const envelope = createFinanceEnvelope({
-        kind,
-        serviceResult: cardServiceResult,
-        generatedAt,
-        baseUrl,
-      });
-      return createFinanceToolResult({
-        summary: cardServiceResult?.summary,
-        fallbackSummary: fallbackSummary(
-          kind,
-          envelope.data,
-          envelope.data_as_of,
-        ),
-        envelope,
-      });
     } catch (error) {
       const normalized = normalizeFinanceMcpError(error);
       const errorGeneratedAt = generatedAt ?? now();
@@ -612,6 +599,64 @@ function toolHandler({
       });
     }
   };
+
+  async function cardResult(parsedInput, generatedAt, extraWarnings) {
+    const financePromise = financeService[serviceMethod](
+      serviceInput(toolName, parsedInput),
+    );
+    let rawServiceResult;
+    let planningResult = null;
+    if (toolName === "get_finance_overview") {
+      const [financeRead, planningRead] = await Promise.allSettled([
+        financePromise,
+        planningService?.getSafeToSpend?.() ??
+          Promise.reject(new Error("Planning service unavailable.")),
+      ]);
+      if (financeRead.status === "rejected") {
+        throw financeRead.reason;
+      }
+      rawServiceResult = financeRead.value;
+      planningResult =
+        planningRead.status === "fulfilled"
+          ? planningRead.value
+          : null;
+    } else {
+      rawServiceResult = await financePromise;
+    }
+    const serviceResult = prepareServiceResult(
+      toolName,
+      rawServiceResult,
+      parsedInput,
+      planningResult,
+    );
+    const cardServiceResult = {
+      ...serviceResult,
+      ...(extraWarnings.length
+        ? {
+            warnings: [
+              ...(serviceResult?.warnings ?? []),
+              ...extraWarnings,
+            ],
+          }
+        : {}),
+      data: financeCardValue(serviceResult?.data ?? {}),
+    };
+    const envelope = createFinanceEnvelope({
+      kind,
+      serviceResult: cardServiceResult,
+      generatedAt,
+      baseUrl,
+    });
+    return createFinanceToolResult({
+      summary: cardServiceResult?.summary,
+      fallbackSummary: fallbackSummary(
+        kind,
+        envelope.data,
+        envelope.data_as_of,
+      ),
+      envelope,
+    });
+  }
 }
 
 export function registerFinanceTools(
