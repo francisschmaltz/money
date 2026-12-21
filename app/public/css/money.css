@@ -7954,8 +7954,8 @@ kbd {
 }
 
 .budget-row--edit {
-  grid-template-columns: minmax(170px, 1.3fr) minmax(130px, 0.8fr) repeat(3, minmax(115px, 0.75fr)) minmax(210px, 0.9fr);
-  min-width: 1080px;
+  grid-template-columns: minmax(170px, 1.3fr) minmax(130px, 0.8fr) repeat(3, minmax(115px, 0.75fr)) minmax(280px, 1fr);
+  min-width: 1150px;
 }
 
 .budget-row--heading {
@@ -8019,12 +8019,17 @@ kbd {
 }
 
 .budget-row__actions select {
-  width: 100%;
+  flex: 1 1 120px;
+  min-width: 0;
 }
 
 .budget-row__actions .form-status {
   width: 100%;
   text-align: right;
+}
+
+.budget-row__actions .form-status:empty {
+  display: none;
 }
 
 .budget-category-heading {
