@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
+import { iconStylesheet } from "./icons.js";
 
 const appRoot = fileURLToPath(new URL("./", import.meta.url));
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -12,7 +13,6 @@ const CONTENT_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
 };
 const COMPRESSIBLE = new Set([".css", ".js", ".svg"]);
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -28,14 +28,8 @@ export const ASSET_FILES = Object.freeze({
     projectRoot,
     "node_modules/chart.js/dist/chart.umd.js",
   ),
-  "/vendor/phosphor/regular/style.css": path.join(
-    projectRoot,
-    "node_modules/@phosphor-icons/web/src/regular/style.css",
-  ),
-  "/vendor/phosphor/regular/Phosphor.woff2": path.join(
-    projectRoot,
-    "node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2",
-  ),
+  // Built once at boot from the icons the source uses.
+  "/css/icons.css": iconStylesheet,
 });
 
 const ENCODINGS = ["br", "gzip"];
@@ -67,6 +61,7 @@ function compressBest(body, encoding) {
 
 /**
  * Serves a fixed set of static files from memory with content-hashed URLs.
+ * An entry is a file path, or a function that builds the body once.
  * A request carrying the current hash is cached for a year; anything else
  * revalidates. Compressed variants are built once per file version.
  */
@@ -80,11 +75,14 @@ export function createAssetRegistry({
     const file = files[urlPath];
     if (!file) return null;
     const cached = loaded.get(urlPath);
-    if (cached && !reloadOnChange) return cached;
-    const { mtimeMs, size } = statSync(file);
-    if (cached?.mtimeMs === mtimeMs && cached.size === size) return cached;
-    const body = readFileSync(file);
-    const extension = path.extname(file);
+    const generated = typeof file === "function";
+    if (cached && (generated || !reloadOnChange)) return cached;
+    const { mtimeMs = 0, size = 0 } = generated ? {} : statSync(file);
+    if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+      return cached;
+    }
+    const body = generated ? Buffer.from(file()) : readFileSync(file);
+    const extension = path.extname(urlPath);
     const asset = {
       body,
       size,

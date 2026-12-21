@@ -137,7 +137,7 @@ test("all primary finance views render with shared navigation and local assets",
       activePath,
       formatRulesSection: "rules",
     });
-    assert.match(html, /\/vendor\/phosphor\/regular\/style\.css/);
+    assert.match(html, /\/css\/icons\.css/);
     assert.equal(
       /\/vendor\/chart\/chart\.umd\.js/.test(html),
       ["/", "/transactions", "/portfolio", "/credit"].includes(activePath),

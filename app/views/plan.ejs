@@ -653,7 +653,7 @@
     <section id="budget" class="card plan-section budget-board" aria-labelledby="budget-heading">
       <div class="card-heading">
         <h2 id="budget-heading">Budget</h2>
-        <a class="button button--secondary" href="<%= editBudget ? budgetViewHref : budgetEditHref %>"><i class="ph ph-<%= editBudget ? 'check' : 'pencil-simple' %>"></i> <%= editBudget ? "Done" : "Edit budget" %></a>
+        <a class="button button--secondary" href="<%= editBudget ? budgetViewHref : budgetEditHref %>"><i class="ph <%= editBudget ? 'ph-check' : 'ph-pencil-simple' %>"></i> <%= editBudget ? "Done" : "Edit budget" %></a>
       </div>
       <div class="budget-summary" aria-label="Budget cash flow summary">
         <article>
