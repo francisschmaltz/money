@@ -4668,32 +4668,6 @@ export class PgFinanceRepository {
       : null;
   }
 
-  async deleteManualAsset(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-  ) {
-    return this.#withTransaction(async (client) => {
-      await client.query(
-        `
-          DELETE FROM search_documents
-          WHERE workspace_id = $1
-            AND entity_type = 'manual_asset'
-            AND entity_id = $2
-        `,
-        [workspaceId, assetId],
-      );
-      const result = await client.query(
-        `
-          DELETE FROM manual_assets
-          WHERE workspace_id = $1 AND id = $2
-          RETURNING id
-        `,
-        [workspaceId, assetId],
-      );
-      return Boolean(result.rows[0]);
-    });
-  }
-
   async upsertManualAssetValuation(
     workspaceId = DEFAULT_WORKSPACE_ID,
     assetId,
@@ -4741,18 +4715,6 @@ export class PgFinanceRepository {
     });
   }
 
-  async takeManualAssetSnapshot(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-    input = {},
-  ) {
-    return this.upsertManualAssetValuation(
-      workspaceId,
-      assetId,
-      input,
-    );
-  }
-
   async getManualAssetValuations(
     workspaceId = DEFAULT_WORKSPACE_ID,
     assetIdOrOptions = null,
@@ -4794,14 +4756,6 @@ export class PgFinanceRepository {
       ],
     );
     return result.rows.map(mapManualAssetValuation);
-  }
-
-  async listManualAssetValuations(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    assetId,
-    options = {},
-  ) {
-    return this.getManualAssetValuations(workspaceId, assetId, options);
   }
 
   async listTransactionSplits(
@@ -7607,31 +7561,6 @@ export class PgFinanceRepository {
     });
   }
 
-  async linkRefundToOriginal(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-    transactionId,
-    originalTransactionId,
-  ) {
-    const result = await this.#client().query(
-      `
-        UPDATE transactions refund
-        SET original_transaction_id = original_transaction.id,
-            updated_at = now()
-        FROM transactions original_transaction
-        WHERE refund.workspace_id = $1
-          AND refund.id = $2
-          AND original_transaction.workspace_id = $1
-          AND original_transaction.id = $3
-          AND refund.id <> original_transaction.id
-        RETURNING
-          refund.id AS transaction_id,
-          refund.original_transaction_id
-      `,
-      [workspaceId, transactionId, originalTransactionId],
-    );
-    return result.rows[0] ?? null;
-  }
-
   async listSpendingCategories(
     workspaceId = DEFAULT_WORKSPACE_ID,
     { includeMerged = false, includeCounts = false } = {},
@@ -10405,12 +10334,6 @@ export class PgFinanceRepository {
       [workspaceId],
     );
     return result.rows.map(mapInsightLlmCallStatus);
-  }
-
-  async getInsightLlmCallStatuses(
-    workspaceId = DEFAULT_WORKSPACE_ID,
-  ) {
-    return this.listInsightLlmCallStatuses(workspaceId);
   }
 
   async getInsightLlmCallStatus(

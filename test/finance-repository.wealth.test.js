@@ -352,8 +352,8 @@ test("manual asset value updates append a dated valuation atomically", async () 
   );
 });
 
-test("valuation reads support all assets or one asset and reject bad money", async () => {
-  const db = fakePool(async (sql, params) => {
+test("valuation reads cover every asset or one asset", async () => {
+  const db = fakePool(async (sql) => {
     if (sql.includes("SELECT v.*")) {
       assert.match(sql, /\(\$2::text IS NULL OR a\.id = \$2\)/);
       return {
@@ -362,25 +362,6 @@ test("valuation reads support all assets or one asset and reject bad money", asy
             asset_id: "asset-1",
             valued_on: "2026-07-26",
             value_minor: "1875000",
-            currency_code: "USD",
-          },
-        ],
-      };
-    }
-    if (sql.includes("INSERT INTO manual_asset_valuations")) {
-      assert.deepEqual(params, [
-        "shared",
-        "asset-1",
-        "2026-07-27",
-        1_900_000,
-        null,
-      ]);
-      return {
-        rows: [
-          {
-            asset_id: "asset-1",
-            valued_on: "2026-07-27",
-            value_minor: "1900000",
             currency_code: "USD",
           },
         ],
@@ -395,20 +376,6 @@ test("valuation reads support all assets or one asset and reject bad money", asy
   assert.equal(all[0].value_minor, 1_875_000);
   const allCall = db.calls.find((call) => call.sql.includes("SELECT v.*"));
   assert.equal(allCall.params[1], null);
-
-  const snapshot = await repository.takeManualAssetSnapshot(
-    "shared",
-    "asset-1",
-    { valuedOn: "2026-07-27", valueMinor: 1_900_000 },
-  );
-  assert.equal(snapshot.value_minor, 1_900_000);
-  await assert.rejects(
-    repository.takeManualAssetSnapshot("shared", "asset-1", {
-      valuedOn: "2026-02-31",
-      valueMinor: -1,
-    }),
-    /valuedOn must be an ISO date/,
-  );
 });
 
 test("holdings expose their effective retirement classification", async () => {

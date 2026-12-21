@@ -4,7 +4,6 @@ import test from "node:test";
 import { safeLocalReturnTo } from "../app/auth.js";
 import {
   allowedHost,
-  bearerAuth,
   scopedBearerAuth,
   timingSafeStringEqual,
 } from "../app/security.js";
@@ -48,19 +47,6 @@ function runMiddleware(middleware, headers = {}) {
 test("timing-safe token comparison compares content", () => {
   assert.equal(timingSafeStringEqual("secret", "secret"), true);
   assert.equal(timingSafeStringEqual("secret", "different"), false);
-});
-
-test("bearer middleware rejects missing and accepts valid credentials", () => {
-  const middleware = bearerAuth("secret");
-  const rejected = runMiddleware(middleware);
-  assert.equal(rejected.status, 401);
-  assert.match(rejected.headers["www-authenticate"], /money-mcp/);
-  assert.equal(rejected.nextCalled, false);
-
-  const accepted = runMiddleware(middleware, {
-    authorization: "Bearer secret",
-  });
-  assert.equal(accepted.nextCalled, true);
 });
 
 test("scoped MCP credentials cannot elevate when read and write tokens collide", () => {

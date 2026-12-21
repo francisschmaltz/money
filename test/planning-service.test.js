@@ -35,7 +35,6 @@ function fixture() {
   const budgetLines = new Map();
   const budgetCategories = [];
   const calls = {
-    budgetSnapshots: 0,
     budgetWrite: null,
     budgetWrites: [],
     planningLocks: 0,
@@ -168,10 +167,6 @@ function fixture() {
       return [...budgetVersions.entries()].map(
         ([category, version]) => ({ category, version }),
       );
-    },
-    async ensureBudgetMonthSnapshot() {
-      calls.budgetSnapshots += 1;
-      return { created: true };
     },
     async setBudgetLine(_workspaceId, input) {
       calls.budgetWrite = structuredClone(input);
@@ -1226,7 +1221,6 @@ test("planning reads stay pure and budget edits update the current standing plan
   const budget = await service.getBudgetStatus({
     month_on: "2026-07-19",
   });
-  assert.equal(calls.budgetSnapshots, 0);
   assert.equal(
     budget.data.standing_effective_month_on,
     "2026-07-01",
@@ -1247,7 +1241,6 @@ test("planning reads stay pure and budget edits update the current standing plan
     amount_minor: 75_000,
     expected_version: 0,
   });
-  assert.equal(calls.budgetSnapshots, 0);
   assert.equal(calls.budgetWrite.scope, "standing");
   assert.equal(calls.budgetWrite.monthOn, "2026-07-01");
   assert.equal(calls.budgetWrite.effectiveMonthOn, "2026-07-01");

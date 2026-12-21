@@ -2528,12 +2528,6 @@ function previousMonth(monthOn) {
   return date.toISOString().slice(0, 10);
 }
 
-function addMonthsToMonth(monthOn, offset) {
-  const date = new Date(`${monthOn}T00:00:00.000Z`);
-  date.setUTCMonth(date.getUTCMonth() + offset);
-  return date.toISOString().slice(0, 10);
-}
-
 function categorySubtreeIds(categories = [], rootIds = []) {
   const roots = new Set(rootIds ?? []);
   const byId = new Map(
