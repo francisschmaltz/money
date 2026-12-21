@@ -239,6 +239,25 @@ function ledger(today, scenario) {
     if (balance < owed) payCard(add, date, account, owed - balance);
   }
 
+  // Cash settles the same way: the ledger is dated from today, so on some days
+  // a cash account's replayed history would dip below zero. One recent
+  // transfer to the brokerage lifts that history without changing today's
+  // balance; brokerage history follows the market, not the ledger.
+  for (const [key, , , mask, , , balance] of ACCOUNTS.filter(([, , , , type]) => type === "depository")) {
+    let running = balance;
+    let lowest = balance;
+    for (const row of rows
+      .filter((entry) => entry.account === key && !pending(entry))
+      .sort((left, right) => right.date.localeCompare(left.date))) {
+      running -= row.amount;
+      lowest = Math.min(lowest, running);
+    }
+    if (lowest < 0) {
+      const amount = Math.ceil(-lowest / 100_000) * 100_000;
+      add(addDays(today, -6), key, "Transfer to brokerage", `VANGUARD TRANSFER ${mask}`, "Transfers", -amount);
+    }
+  }
+
   if (scenario === "ux-stress") {
     for (let index = 0; index < 280; index += 1) {
       const merchant = STRESS_MERCHANTS[index % STRESS_MERCHANTS.length];
