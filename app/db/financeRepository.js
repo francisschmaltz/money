@@ -7598,14 +7598,26 @@ export class PgFinanceRepository {
           GROUP BY category_id
         ),
         budget_counts AS (
+          -- Month-specific lines plus each category's current standing
+          -- budget, the entries a merge would move.
           SELECT
-            active_spending_category_id(
-              budget.workspace_id,
-              budget.category_id
-            ) AS category_id,
+            active_spending_category_id($1, budget.category_id) AS category_id,
             COUNT(*)::integer AS count
-          FROM budget_lines budget
-          WHERE budget.workspace_id = $1
+          FROM (
+            SELECT category_id
+            FROM budget_lines
+            WHERE workspace_id = $1
+            UNION ALL
+            SELECT standing.category_id
+            FROM (
+              SELECT DISTINCT ON (category_id) category_id, is_removed
+              FROM budget_default_revisions
+              WHERE workspace_id = $1
+                AND category_id IS NOT NULL
+              ORDER BY category_id, effective_month_on DESC
+            ) standing
+            WHERE NOT standing.is_removed
+          ) budget
           GROUP BY 1
         )
         `

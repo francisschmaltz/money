@@ -83,3 +83,16 @@ test("DEMO_NOW pins demo time and is refused outside demo mode", () => {
     /needs DEMO_MODE=true/,
   );
 });
+
+test("the category settings count each category's transactions", async (t) => {
+  const { financeService } = await demoServices(t);
+  const page = await financeService.getPageData("settings", {
+    query: {},
+    user: { id: "demo-user" },
+  });
+  const groceries = page.spendingCategories.find(
+    (category) => category.name === "Groceries",
+  );
+  assert.ok(groceries.transaction_count > 0);
+  assert.ok(groceries.budget_line_count > 0);
+});

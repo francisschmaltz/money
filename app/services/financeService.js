@@ -3541,7 +3541,7 @@ export class FinanceService {
           "listSpendingCategories",
           [],
           this.#workspaceId,
-          { includeMerged: true },
+          { includeMerged: true, includeCounts: true },
         ),
         optionalRepositoryCall(
           this.#repository,
