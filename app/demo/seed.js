@@ -573,6 +573,9 @@ export async function seedDemo(pool, {
   await planningService.setCategoryBudgets({
     lines: BUDGETS.map(([category, amount_minor]) => ({ category, amount_minor, expected_version: 0 })),
   }, member);
+  // Payroll and interest count as income, so the budget shows a real leftover.
+  const incomeCategory = `category_demo_${CATEGORIES.findIndex(([name]) => name === "Income") + 1}`;
+  await planningService.setBudgetIncomeCategories({ income_category_ids: [incomeCategory], expected_version: 0 }, member);
   const goals = [
     ["House down payment", 10_000_000, addDays(today, 1_040), "home", [["cash", 500_000], ["brokerage", 1_500_000]],
       { source: "brokerage", cadence: "monthly", amount_minor: 100_000, monthly_day: 15 }],
