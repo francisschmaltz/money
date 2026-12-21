@@ -412,8 +412,7 @@ test("goal summaries use compact actions and modal editing", async ({
   expect(
     actionButtonMetrics.every(
       ({ height, classes }) =>
-        height >= 38 &&
-        height <= 44 &&
+        Math.round(height) === 28 &&
         classes.includes("button") &&
         !classes.includes("button--full"),
     ),

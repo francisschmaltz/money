@@ -113,6 +113,10 @@
   --radius-xs: 8px;
   --radius-sm: 12px;
   --radius: 20px;
+  --control-height: 28px;
+  --control-pad-x: 12px;
+  --control-text: var(--text-sm);
+  --control-radius: 999px;
   /* One type scale; hero figures keep their fluid clamp() sizes. */
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
@@ -647,12 +651,6 @@ h3 {
   gap: 6px;
 }
 
-.selected-detail__actions .button {
-  min-height: 34px;
-  padding: 7px 10px;
-  font-size: var(--text-xs);
-}
-
 .selected-detail__link {
   display: inline-flex;
   align-items: center;
@@ -782,15 +780,16 @@ h3 {
 }
 
 .button {
-  min-height: 40px;
+  position: relative;
+  min-height: var(--control-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 9px 14px;
+  gap: 6px;
+  padding: 0 var(--control-pad-x);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-md);
+  border-radius: var(--control-radius);
+  font-size: var(--control-text);
   font-weight: 650;
   line-height: 1.2;
   white-space: nowrap;
@@ -829,6 +828,17 @@ h3 {
 
 .button--full {
   width: 100%;
+}
+
+/* Controls stay visually small; touch screens get a 44px hit area. */
+@media (pointer: coarse) {
+  .button::after,
+  .filter-chip a::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc(50% - 22px));
+    inset-inline: min(0px, calc(50% - 22px));
+  }
 }
 
 .quiet-link {
@@ -1237,13 +1247,14 @@ h3 {
 .tag,
 .status-pill {
   display: inline-flex;
+  min-height: var(--control-height);
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
+  padding: 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   color: var(--ink-soft);
-  font-size: var(--text-2xs);
+  font-size: var(--control-text);
   font-weight: 680;
 }
 
@@ -1277,12 +1288,6 @@ h3 {
   padding-top: 18px;
 }
 
-.insight-card__solve {
-  min-height: 36px;
-  padding: 7px 11px;
-  font-size: var(--text-sm);
-}
-
 .insight-card--compact {
   min-height: 190px;
   background: var(--surface-muted);
@@ -1302,10 +1307,7 @@ h3 {
 }
 
 .insight-card__menu > summary {
-  min-height: 36px;
-  padding: 7px 10px;
   list-style: none;
-  font-size: var(--text-sm);
 }
 
 .insight-card__menu > summary::-webkit-details-marker {
@@ -3164,13 +3166,16 @@ h3 {
 }
 
 .balance-group-label {
+  display: inline-flex;
+  min-height: var(--control-height);
+  align-items: center;
   align-self: flex-start;
-  padding: 2px 6px;
-  border-radius: 999px;
+  padding: 0 var(--control-pad-x);
+  border-radius: var(--control-radius);
   margin-top: 4px;
   background: var(--surface-muted);
   color: var(--ink-soft);
-  font-size: var(--text-2xs);
+  font-size: var(--control-text);
   font-style: normal;
   font-weight: 650;
 }
@@ -4091,12 +4096,15 @@ h3 {
 }
 
 .category-classification {
+  display: inline-flex;
   flex: 0 0 auto;
-  padding: 2px 7px;
-  border-radius: 999px;
+  min-height: var(--control-height);
+  align-items: center;
+  padding: 0 var(--control-pad-x);
+  border-radius: var(--control-radius);
   background: var(--surface-muted);
   color: var(--ink-soft);
-  font-size: var(--text-2xs);
+  font-size: var(--control-text);
   font-weight: 700;
 }
 
@@ -4577,12 +4585,6 @@ h3 {
   gap: 5px;
 }
 
-.cleanup-rule-row__actions .button {
-  min-height: 31px;
-  padding: 5px 8px;
-  font-size: var(--text-2xs);
-}
-
 .cleanup-rule-row__actions .danger-action {
   width: 31px;
   padding: 0;
@@ -4841,7 +4843,6 @@ h3 {
 }
 
 .cleanup-search .button {
-  min-height: 36px;
   margin-right: 3px;
 }
 
@@ -4966,12 +4967,15 @@ h3 {
 
 .cleanup-known-tags button,
 .cleanup-match-row__tags {
-  padding: 3px 7px;
+  display: inline-flex;
+  min-height: var(--control-height);
+  align-items: center;
+  padding: 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   background: var(--surface);
   color: var(--ink-soft);
-  font-size: var(--text-2xs);
+  font-size: var(--control-text);
 }
 
 .cleanup-editor .form-actions {
@@ -5009,12 +5013,6 @@ h3 {
 .cleanup-matches__heading > div:last-child {
   display: flex;
   gap: 4px;
-}
-
-.cleanup-matches__heading .button {
-  min-height: 30px;
-  padding: 5px 8px;
-  font-size: var(--text-2xs);
 }
 
 .cleanup-match-list {
@@ -7866,12 +7864,15 @@ kbd {
 }
 
 .goal-outcome {
+  display: inline-flex;
   flex: 0 0 auto;
-  padding: 4px 7px;
-  border-radius: 999px;
+  min-height: var(--control-height);
+  align-items: center;
+  padding: 0 var(--control-pad-x);
+  border-radius: var(--control-radius);
   background: color-mix(in srgb, var(--green) 12%, var(--surface));
   color: var(--green-dark);
-  font-size: var(--text-2xs);
+  font-size: var(--control-text);
   font-weight: 720;
 }
 
@@ -8362,10 +8363,6 @@ svg {
   max-width: 100%;
 }
 
-.button {
-  min-height: 44px;
-}
-
 /* Transaction detail: household controls first, provider data second. */
 .entity-detail-dialog__body--transaction {
   display: grid;
@@ -8601,7 +8598,6 @@ svg {
 .transaction-note-editor__footer .button,
 .transaction-organize__footer .button {
   width: auto;
-  min-height: 44px;
 }
 
 .transaction-split-editor,
@@ -8923,6 +8919,7 @@ svg {
 
 .transaction-filter__actions {
   display: flex;
+  min-height: 44px;
   grid-column: 2;
   grid-row: 2;
   align-items: center;
@@ -8932,16 +8929,16 @@ svg {
 
 .filter-chip {
   display: inline-flex;
-  min-height: 44px;
+  min-height: var(--control-height);
   max-width: min(34vw, 360px);
   align-items: center;
   gap: 5px;
-  padding: 8px 10px;
+  padding: 0 4px 0 var(--control-pad-x);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   background: var(--surface);
   color: var(--ink-soft);
-  font-size: var(--text-sm);
+  font-size: var(--control-text);
 }
 
 .filter-chip strong {
@@ -8952,10 +8949,11 @@ svg {
 }
 
 .filter-chip a {
+  position: relative;
   display: inline-grid;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   place-items: center;
   border-radius: 50%;
 }
@@ -9018,12 +9016,6 @@ svg {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-}
-
-.button--compact {
-  min-height: 44px;
-  padding: 6px 10px;
-  font-size: var(--text-xs);
 }
 
 .spending-detail-category {
@@ -9351,13 +9343,19 @@ svg {
     width: auto;
   }
 
+  .transaction-filter__actions:has(.filter-chip) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
   .filter-chip {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     max-width: 100%;
   }
 
   .transaction-filter__actions .button {
-    width: 100%;
+    flex: none;
   }
 
   .spending-detail-card {
