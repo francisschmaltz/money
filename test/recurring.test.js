@@ -742,6 +742,30 @@ test("subscription price increase triggers only at both $5 and 10 percent", () =
   );
 });
 
+test("a fixed price that changes is expected at the new price under the same stream", () => {
+  const months = ["2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01"];
+  const before = months.map((date, index) =>
+    charge({ id: `old-${index}`, date, amount: -5_499 }),
+  );
+  const raised = charge({ id: "new", date: "2026-07-01", amount: -6_499 });
+  const now = { now: new Date("2026-07-05T00:00:00Z") };
+
+  const [original] = detectRecurringStreams(before, now);
+  const [current] = detectRecurringStreams([...before, raised], now);
+
+  assert.equal(current.id, original.id);
+  assert.equal(current.expected_amount_minor, 6_499);
+  assert.equal(current.monthly_equivalent_minor, 6_499);
+
+  const [utility] = detectRecurringStreams(
+    [-8_100, -9_400, -7_800, -8_800, -9_100].map((amount, index) =>
+      charge({ id: `power-${index}`, date: months[index], amount, merchant: "Con Edison" }),
+    ),
+    now,
+  );
+  assert.equal(utility.expected_amount_minor, 8_800);
+});
+
 test("subscription lifecycle ignores bills and non-USD streams", () => {
   const base = {
     display_name: "Fresh stream",

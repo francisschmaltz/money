@@ -108,7 +108,8 @@ export function detectRecurringStreams(
       }
 
       const amounts = cluster.map((transaction) => transaction.spendMinor);
-      const expected = Math.round(median(amounts));
+      const typical = Math.round(median(amounts));
+      const expected = expectedAmount(amounts, typical);
       const amountCv = coefficientOfVariation(amounts);
       if (amountCv > 0.35 && cadence.name !== "irregular") continue;
 
@@ -139,7 +140,7 @@ export function detectRecurringStreams(
         // A fixed $5 amount band keeps normal small price movement attached
         // to one stream while ensuring genuinely separate charges from the
         // same merchant/account do not collapse onto the same database ID.
-        Math.round(expected / 500),
+        Math.round(typical / 500),
         cadence.name,
       ].join(":");
 
@@ -375,6 +376,15 @@ export function reconcileMatchedRecurringOccurrences(
       right.monthly_equivalent_minor - left.monthly_equivalent_minor ||
       left.display_name.localeCompare(right.display_name),
   );
+}
+
+// A fixed price bills next at its latest amount, so a price change shows at
+// once; a charge whose amount varies is estimated from its median.
+function expectedAmount(amounts, typical) {
+  const prior = amounts.slice(-4, -1);
+  return prior.every((amount) => amount === prior[0])
+    ? amounts.at(-1)
+    : typical;
 }
 
 function transactionMatchesRule(transaction, rule) {
