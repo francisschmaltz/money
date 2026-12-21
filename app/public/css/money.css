@@ -7127,33 +7127,36 @@ kbd {
 }
 
 .plan-alerts {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 28px;
-}
-
-.plan-alert {
   display: flex;
   gap: 12px;
-  padding: 13px 16px;
+  margin-bottom: 28px;
+  padding: 14px 16px;
   border: 1px solid var(--notification-border);
   border-radius: var(--radius-sm);
   background: var(--notification-bg);
 }
 
-.plan-alert > i {
-  margin-top: 2px;
+.plan-alerts > i {
+  align-self: flex-start;
+  margin-top: 1px;
   color: var(--notification-ink);
   font-size: 1.2rem;
 }
 
-.plan-alert strong {
-  text-transform: capitalize;
+.plan-alerts h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
 }
 
-.plan-alert p {
-  margin: 3px 0 0;
+.plan-alerts ul {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
   color: var(--ink-soft);
+  font-size: var(--text-sm);
+  list-style: none;
 }
 
 .plan-section {

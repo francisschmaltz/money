@@ -257,13 +257,16 @@
     </dl>
 
     <% if (alerts.length) { %>
-      <section class="plan-alerts" aria-label="Planning alerts">
-        <% alerts.forEach((alert) => { %>
-          <article class="plan-alert">
-            <i class="ph ph-warning-circle" aria-hidden="true"></i>
-            <div><strong><%= alert.code.replaceAll("_", " ") %></strong><p><%= alert.message %></p></div>
-          </article>
-        <% }) %>
+      <section class="plan-alerts" aria-labelledby="plan-alerts-heading">
+        <i class="ph ph-warning-circle" aria-hidden="true"></i>
+        <div>
+          <h2 id="plan-alerts-heading"><%= alerts.length === 1 ? "Needs attention" : `${alerts.length} things need attention` %></h2>
+          <ul>
+            <% alerts.forEach((alert) => { %>
+              <li><%= alert.message %></li>
+            <% }) %>
+          </ul>
+        </div>
       </section>
     <% } %>
 

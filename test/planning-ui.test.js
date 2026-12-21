@@ -453,3 +453,21 @@ test("finished goals show positive over and unused amounts with uncapped usage",
     /You tend to spend 10% more on vacation goals than planned\./,
   );
 });
+
+test("Plan gathers its alerts into one callout", async () => {
+  const alerts = [
+    { code: "budget_overspent", message: "Groceries is $10.00 over its July 2026 plan." },
+    { code: "budget_overspent", message: "Travel is $20.00 over its July 2026 plan." },
+  ];
+  const html = await renderPlan({ alerts });
+
+  assert.equal(html.match(/class="plan-alerts"/g)?.length, 1);
+  assert.match(html, /<h2 id="plan-alerts-heading">2 things need attention<\/h2>/);
+  for (const alert of alerts) {
+    assert.match(html, new RegExp(`<li>${escapeRegExp(alert.message)}</li>`));
+  }
+
+  const single = await renderPlan({ alerts: alerts.slice(0, 1) });
+  assert.match(single, /<h2 id="plan-alerts-heading">Needs attention<\/h2>/);
+  assert.doesNotMatch(await renderPlan({ alerts: [] }), /plan-alerts/);
+});
