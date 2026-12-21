@@ -88,10 +88,8 @@ export function loadConfig(environment = process.env, argv = process.argv.slice(
   );
   const redisUrl = optionalRedisUrl(environment.REDIS_URL);
 
-  if (readModelCacheMode !== "off" && !redisUrl) {
-    throw new Error(
-      "REDIS_URL is required when READ_MODEL_CACHE_MODE is warm or serve.",
-    );
+  if (readModelCacheMode === "warm" && !redisUrl) {
+    throw new Error("REDIS_URL is required when READ_MODEL_CACHE_MODE is warm.");
   }
   if (production && authMode === "mock") {
     throw new Error("AUTH_MODE=mock is forbidden in production.");

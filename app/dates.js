@@ -63,3 +63,17 @@ export function relativeTimeLabel(value, now = new Date()) {
   if (days < 7) return relativeTimeFormat.format(-days, "day");
   return `on ${shortDate(date, now)}`;
 }
+
+// Page headers say when data last arrived and whether a source needs a
+// look. The conservative oldest-source data_as_of stays in API envelopes.
+export function freshnessLabel(freshness = {}, now = new Date()) {
+  const synced = relativeTimeLabel(
+    freshness.last_synced_at ?? freshness.data_as_of,
+    now,
+  );
+  if (!synced) return "Waiting for first sync";
+  const attention = Number(freshness.attention_count ?? 0);
+  return attention > 0
+    ? `Synced ${synced} · ${attention} source${attention === 1 ? " needs" : "s need"} attention`
+    : `Synced ${synced}`;
+}

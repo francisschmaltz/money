@@ -72,7 +72,7 @@
             <h2><%= institution %></h2>
             <p>
               <% if (institutionAccount.syncedAt) { %>
-                <time datetime="<%= institutionAccount.syncedAt %>"><%= institutionAccount.freshness %></time>
+                <time datetime="<%= institutionAccount.syncedAt %>"><%= institutionAccount.syncLabel ? `${institutionAccount.syncLabel} ${timeAgo(institutionAccount.syncedAt)}` : institutionAccount.freshness %></time>
               <% } else { %>
                 <%= institutionAccount.freshness %>
               <% } %>

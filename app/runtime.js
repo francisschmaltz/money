@@ -17,17 +17,12 @@ import {
   createAppearancePreferenceService,
   createDemoAppearancePreferenceService,
 } from "./services/appearancePreferenceService.js";
-import { createReadModelCache } from "./cache/readModelCache.js";
-import { createReadModelRedisClient } from "./cache/redisClient.js";
-import { createReadModelService } from "./cache/readModelService.js";
 import {
-  createCachedFinanceService,
-  createCachedPlanningService,
-  createPublishedAppleCardImportService,
-  createPublishedPlaidSyncService,
-  createReadModelPublisher,
-  createReadModelRevisionSource,
-} from "./cache/readModelRuntime.js";
+  cachedService,
+  closeReadCacheRedis,
+  createReadCacheRedis,
+  ReadCache,
+} from "./cache/readCache.js";
 import { log } from "./log.js";
 import { memoizeReads } from "./db/readScope.js";
 
@@ -91,33 +86,20 @@ export function createRuntime(config) {
   const secretRepository = new PgPlaidSecretRepository(pool);
   const jobQueue = new PgJobQueue(pool);
   const cacheMode = config.readModelCache?.mode ?? "off";
-  const redis = createReadModelRedisClient({
+  const redis = createReadCacheRedis({
     mode: cacheMode,
     url: config.readModelCache?.redisUrl ?? "",
-    logger: log,
   });
-  const readModelCache = createReadModelCache({
-    client: redis.client,
+  const readCache = new ReadCache({
     mode: cacheMode,
-  });
-  const readModelRevisionSource = createReadModelRevisionSource({ pool });
-  const readModelPublisher = createReadModelPublisher({
-    revisionSource: readModelRevisionSource,
+    redis,
+    pool,
     jobQueue,
-    enabled: cacheMode !== "off",
-    transactionRunner: (operation) => repository.transaction(operation),
+    namespace: config.nodeEnvironment,
   });
   const planningRepository = new PgPlanningRepository(pool, {
-    publishReadModelRevision: ({
-      client,
-      workspaceId,
-      revision,
-      reason,
-    }) =>
-      readModelPublisher.queueWarm(reason, revision, {
-        client,
-        strict: true,
-      }),
+    publishReadModelRevision: ({ client, reason }) =>
+      readCache.queueWarm(reason, client),
   });
   const provider = createPlaidProvider({
     clientId: config.plaid.clientId,
@@ -147,54 +129,54 @@ export function createRuntime(config) {
     secretRepository,
     jobQueue,
     logger: log,
-    markReadModelSourceUnstable: (
-      client,
-      _workspaceId,
-      connectionId,
-    ) =>
-      readModelPublisher.markSourceUnstableInTransaction(
-        client,
-        connectionId,
-      ),
-    publishReadModelBoundary: (
-      client,
-      _workspaceId,
-      connectionId,
-      reason,
-    ) =>
-      readModelPublisher.bumpInTransaction(
-        client,
-        connectionId,
-        reason,
-      ),
+    publishReadModelBoundary: (client, _workspaceId, _connectionId, reason) =>
+      readCache.bump(reason, client),
   });
-  const readModelService = createReadModelService({
-    cache: readModelCache,
-    pool,
-    financeService: rawFinanceService,
-    planningService: rawPlanningService,
-    planningRepository,
-    nodeEnvironment: config.nodeEnvironment,
-    revisionSource: readModelRevisionSource,
+  const financeService = cachedService(rawFinanceService, readCache, {
+    name: "finance",
+    // Insight status reports job progress, which no write announces.
+    uncached: [
+      "getFreshnessLabel",
+      "getInsightLlmAdminState",
+      "getInsightStatus",
+    ],
+    passthrough: ["previewInsightLlm", "testInsightLlmDraft"],
+    keys: {
+      // Settings shows live insight job progress, so it is never cached.
+      getPageData: (view, request = {}) =>
+        view === "settings"
+          ? null
+          : [
+              view,
+              {
+                query: request.query ?? {},
+                ...(request.user?.id ? { user: { id: request.user.id } } : {}),
+              },
+            ],
+    },
   });
-  const financeService = createCachedFinanceService({
-    service: rawFinanceService,
-    readModels: readModelService,
-    publisher: readModelPublisher,
+  const planningService = cachedService(rawPlanningService, readCache, {
+    name: "planning",
+    passthrough: ["modelFinancePlan"],
   });
-  const planningService = createCachedPlanningService({
-    service: rawPlanningService,
-    readModels: readModelService,
-    publisher: readModelPublisher,
+  const plaidSyncService = cachedService(rawPlaidSyncService, readCache, {
+    name: "plaid",
+    // A sync advances the revision inside its own final transaction.
+    passthrough: ["createLinkToken", "createUpdateLinkToken", "syncItem"],
   });
-  const plaidSyncService = createPublishedPlaidSyncService({
-    service: rawPlaidSyncService,
-    publisher: readModelPublisher,
-  });
-  const appleCardImportService = createPublishedAppleCardImportService({
-    service: rawAppleCardImportService,
-    publisher: readModelPublisher,
-  });
+  const appleCardImportService = cachedService(
+    rawAppleCardImportService,
+    readCache,
+    { name: "apple-card", passthrough: ["preview"] },
+  );
+  readCache.setWarmDefaults(() =>
+    Promise.all([
+      financeService.getPageData("dashboard", { query: {} }),
+      financeService.getPageData("transactions", { query: {} }),
+      planningService.getSafeToSpend({}),
+      planningService.getPlanningOverview({ month_on: null }),
+    ]),
+  );
   return {
     pool,
     repository,
@@ -209,13 +191,9 @@ export function createRuntime(config) {
     planningService,
     plaidSyncService,
     appleCardImportService,
-    readModelCache,
-    readModelRedis: redis,
-    readModelService,
-    readModelPublisher,
-    readModelRevisionSource,
+    readCache,
     async close() {
-      await redis.close();
+      await closeReadCacheRedis(redis);
       await pool.end();
     },
   };

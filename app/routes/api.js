@@ -383,6 +383,49 @@ function invokePlanWrite(
     .catch(next);
 }
 
+// Reads under /api/v1 depend only on the workspace revision, its day, and
+// the viewer, so a client holding the current ETag costs one revision
+// lookup. Viewer preferences and job status are not revisioned.
+const UNREVISIONED_API = /^\/(me|settings)\//;
+
+function etagMatches(header, tag) {
+  return typeof header === "string" &&
+    header.split(",").some((value) => [tag, "*"].includes(value.trim()));
+}
+
+function revisionedReads(readCache) {
+  return async (request, response, next) => {
+    if (
+      !readCache ||
+      !["GET", "HEAD"].includes(request.method) ||
+      UNREVISIONED_API.test(request.path)
+    ) {
+      next();
+      return;
+    }
+    const user = request.user ?? {};
+    const admin = Boolean(user.isAdmin ?? user.is_admin);
+    const tag = await readCache.etag(`${user.id ?? ""}:${admin}`);
+    if (!tag) {
+      next();
+      return;
+    }
+    const headers = { ETag: tag, "Cache-Control": "private, no-cache" };
+    if (etagMatches(request.get("if-none-match"), tag)) {
+      response.set(headers).status(304).end();
+      return;
+    }
+    const json = response.json.bind(response);
+    response.json = (body) => {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        response.set(headers);
+      }
+      return json(body);
+    };
+    next();
+  };
+}
+
 export function createApiRouter({
   requireAuth = (_request, _response, next) => next(),
   requireAdmin = (_request, _response, next) => next(),
@@ -394,10 +437,12 @@ export function createApiRouter({
   plaidRedirectUri = null,
   plaidIosRedirectUri = null,
   appleCardImportService,
+  readCache = null,
 } = {}) {
   const router = Router();
 
   router.use("/api", requireAuth);
+  router.use("/api/v1", revisionedReads(readCache));
 
   function plaidRedirectForRequest(request) {
     const platform = request.body?.platform ?? "web";

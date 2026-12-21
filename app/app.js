@@ -131,7 +131,7 @@ export function createApp({
   appleCardImportService,
   oidcConfiguration = null,
   mapkitTokenProvider = null,
-  readModelService = null,
+  readCache = null,
   assets = createAssetRegistry({ reloadOnChange: !config?.production }),
 } = {}) {
   if (!config) throw new TypeError("config is required.");
@@ -218,7 +218,7 @@ export function createApp({
     response.status(ready ? 200 : 503).json({
       status: ready ? "ready" : "not_ready",
       database: databaseReady ? "ready" : "unavailable",
-      cache: readModelService?.status?.() ?? "disabled",
+      cache: readCache?.status?.() ?? "disabled",
       ...(state.failures.length ? { missing: state.failures } : {}),
     });
   });
@@ -351,6 +351,7 @@ export function createApp({
       plaidRedirectUri: config.plaid.redirectUri,
       plaidIosRedirectUri: new URL("/plaid/ios/callback", config.publicBaseUrl).href,
       appleCardImportService,
+      readCache,
     }),
   );
   app.use(
@@ -364,7 +365,6 @@ export function createApp({
       requireAdmin,
       financeService,
       planningService,
-      readModelService,
       demoMode: config.demoMode,
       demoScenario: config.demoScenario,
       mapkitTokenProvider: effectiveMapkitTokenProvider,

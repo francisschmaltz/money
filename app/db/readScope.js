@@ -10,6 +10,23 @@ export function withReadScope(operation) {
   return scope.getStore() ? operation() : scope.run(new Map(), operation);
 }
 
+/** The active scope's Map, or undefined outside a scope. */
+export function currentReadScope() {
+  return scope.getStore();
+}
+
+/** Cache outcomes recorded during the current request, for Server-Timing. */
+export function readCacheTimings() {
+  return scope.getStore()?.get("read-cache:timings") ?? [];
+}
+
+export function recordReadCacheTiming(timing) {
+  const store = scope.getStore();
+  if (!store) return;
+  if (!store.has("read-cache:timings")) store.set("read-cache:timings", []);
+  store.get("read-cache:timings").push(timing);
+}
+
 /** Express middleware: every GET or HEAD request gets its own read scope. */
 export function readScopeMiddleware(request, _response, next) {
   if (request.method !== "GET" && request.method !== "HEAD") {

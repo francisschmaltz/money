@@ -1,7 +1,8 @@
 import { dateTimeFormat, numberFormat } from "../intl.js";
 import express from "express";
 import { formatMinorMoney } from "../currency.js";
-import { relativeTimeLabel, shortDate } from "../dates.js";
+import { readCacheTimings } from "../db/readScope.js";
+import { freshnessLabel, relativeTimeLabel, shortDate } from "../dates.js";
 import {
   buildDemoModel,
   demoAccountForWeb,
@@ -108,24 +109,21 @@ function viewerFromRequest(request, fallback) {
   };
 }
 
-function setReadModelServerTiming(response, timings) {
+// Reports where each cached read was answered, without leaking arguments.
+function setCacheServerTiming(response, timings) {
   if (!Array.isArray(timings) || timings.length === 0) return;
   const value = timings
-    .slice(0, 4)
+    .slice(0, 6)
     .map((timing, index) => {
-      const model = String(timing.model ?? `model-${index + 1}`)
+      const operation = String(timing.operation ?? `read-${index + 1}`)
         .toLowerCase()
         .replace(/[^a-z0-9-]+/g, "-")
-        .slice(0, 40);
-      const duration = Number.isFinite(timing.totalMs)
-        ? Math.max(0, timing.totalMs)
-        : 0;
-      const outcome = ["hit", "miss", "refresh", "bypass"].includes(
-        timing.outcome,
-      )
+        .slice(0, 48);
+      const duration = Number.isFinite(timing.ms) ? Math.max(0, timing.ms) : 0;
+      const outcome = ["memory", "redis", "miss"].includes(timing.outcome)
         ? timing.outcome
-        : "bypass";
-      return `read-model-${model};dur=${duration};desc="${outcome}"`;
+        : "miss";
+      return `cache-${operation};dur=${duration};desc="${outcome}"`;
     })
     .join(", ");
   response.set("Server-Timing", value);
@@ -136,7 +134,6 @@ export function createWebRouter({
   requireAdmin = (_req, _res, next) => next(),
   financeService = null,
   planningService = null,
-  readModelService = null,
   demoMode = false,
   demoScenario = "default",
   mapkitTokenProvider = null,
@@ -201,23 +198,18 @@ export function createWebRouter({
       dataView === "dashboard" &&
       typeof planningService?.getSafeToSpend === "function"
     ) {
-      const loadDashboard = () =>
-        Promise.all([
-          planningService.getSafeToSpend({}, req),
-          demoMode
-            ? demoPageModel(
-                dataView,
-                req.query,
-                demo,
-                financeService,
-                planningService,
-              )
-            : financeService?.getPageData?.(dataView, req),
-        ]);
-      const [safeToSpend, finance] =
-        typeof readModelService?.runCoherentRequest === "function"
-          ? await readModelService.runCoherentRequest(req, loadDashboard)
-          : await loadDashboard();
+      const [safeToSpend, finance] = await Promise.all([
+        planningService.getSafeToSpend({}),
+        demoMode
+          ? demoPageModel(
+              dataView,
+              req.query,
+              demo,
+              financeService,
+              planningService,
+            )
+          : financeService?.getPageData?.(dataView, req),
+      ]);
       planning = { safeToSpend: safeToSpend.data };
       serviceModel = finance;
     } else if (
@@ -225,7 +217,7 @@ export function createWebRouter({
       typeof planningService?.getPlanningOverview === "function"
     ) {
       const [overview, freshness] = await Promise.all([
-        planningService.getPlanningOverview({ month_on: null }, req),
+        planningService.getPlanningOverview({ month_on: null }),
         financeService?.getFreshnessLabel?.() ?? null,
       ]);
       planning = overview;
@@ -242,6 +234,9 @@ export function createWebRouter({
             planningService,
           )
         : await financeService?.getPageData?.(dataView, req);
+    }
+    if (serviceModel?.freshnessSource) {
+      serviceModel.freshness = freshnessLabel(serviceModel.freshnessSource);
     }
     if (!demoMode && dataView !== "plan") {
       assertPageModel(dataView, serviceModel);
@@ -274,7 +269,7 @@ export function createWebRouter({
             })
           : null,
         typeof planningService?.getSafeToSpend === "function"
-          ? planningService.getSafeToSpend({}, req)
+          ? planningService.getSafeToSpend({})
           : null,
       ]);
       if (split) {
@@ -287,7 +282,7 @@ export function createWebRouter({
       serviceModel.selectedTransactionGoals =
         safeToSpend?.data?.goals ?? [];
     }
-    setReadModelServerTiming(res, req.readModelTimings);
+    setCacheServerTiming(res, readCacheTimings());
     if (view === "dashboard" && serviceModel?.hasAccounts === false) {
       res.render("states/empty", {
         viewer: viewerFromRequest(req, null),

@@ -42,7 +42,6 @@ export class PlaidSyncService {
   #now;
   #workspaceId;
   #logger;
-  #markReadModelSourceUnstable;
   #publishReadModelBoundary;
 
   constructor({
@@ -53,7 +52,6 @@ export class PlaidSyncService {
     now = () => new Date(),
     workspaceId = "shared",
     logger = null,
-    markReadModelSourceUnstable = null,
     publishReadModelBoundary = null,
   }) {
     if (!provider || !repository || !secretRepository) {
@@ -71,16 +69,6 @@ export class PlaidSyncService {
       throw new TypeError("logger must be a function");
     }
     this.#logger = logger;
-    if (
-      markReadModelSourceUnstable != null &&
-      typeof markReadModelSourceUnstable !== "function"
-    ) {
-      throw new TypeError(
-        "markReadModelSourceUnstable must be a function",
-      );
-    }
-    this.#markReadModelSourceUnstable =
-      markReadModelSourceUnstable;
     if (
       publishReadModelBoundary != null &&
       typeof publishReadModelBoundary !== "function"
@@ -188,11 +176,6 @@ export class PlaidSyncService {
     const accessToken = await this.#requiredAccessToken(itemId);
     let runId;
     await this.#transaction(async (client) => {
-      await this.#markReadModelSourceUnstable?.(
-        client,
-        item.workspace_id,
-        itemId,
-      );
       runId = await this.#repository.startSyncRun({
         workspaceId: item.workspace_id,
         itemId,
@@ -202,6 +185,12 @@ export class PlaidSyncService {
         status: "syncing",
         errorCode: null,
       });
+      await this.#publishReadModelBoundary?.(
+        client,
+        item.workspace_id,
+        itemId,
+        "plaid.sync-started",
+      );
     });
 
     const stats = {

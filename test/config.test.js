@@ -68,6 +68,14 @@ test("read-model cache defaults off and validates Redis configuration", () => {
       }),
     /REDIS_URL is required/,
   );
+  assert.deepEqual(
+    loadConfig({
+      NODE_ENV: "test",
+      DEMO_MODE: "true",
+      READ_MODEL_CACHE_MODE: "serve",
+    }).readModelCache,
+    { mode: "serve", redisUrl: "" },
+  );
   assert.throws(
     () =>
       loadConfig({

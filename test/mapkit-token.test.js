@@ -227,7 +227,7 @@ test("Redis cache state is visible but never gates readiness", async () => {
   for (const cache of ["disabled", "warming", "ready", "degraded"]) {
     const app = createApp({
       config,
-      readModelService: {
+      readCache: {
         status() {
           return cache;
         },

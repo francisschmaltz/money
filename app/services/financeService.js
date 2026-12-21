@@ -1,5 +1,10 @@
 import { dateTimeFormat } from "../intl.js";
-import { axisLabels, relativeTimeLabel, shortDate } from "../dates.js";
+import {
+  axisLabels,
+  freshnessLabel,
+  relativeTimeLabel,
+  shortDate,
+} from "../dates.js";
 import {
   HttpError,
   badRequest,
@@ -8,7 +13,7 @@ import {
   notFound,
 } from "../httpError.js";
 
-export { relativeTimeLabel };
+export { freshnessLabel, relativeTimeLabel };
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
@@ -3462,6 +3467,7 @@ export class FinanceService {
           { data_as_of: portfolio.data_as_of },
           this.#now(),
         ),
+        freshnessSource: { data_as_of: portfolio.data_as_of },
         overview: {
           portfolio: portfolio.data.total_value,
         },
@@ -3488,6 +3494,12 @@ export class FinanceService {
     const freshness = await this.#dataFreshness();
     const base = {
       freshness: freshnessLabel(freshness, this.#now()),
+      // Cached models keep the inputs so the label is redrawn per request.
+      freshnessSource: {
+        last_synced_at: freshness.last_synced_at ?? null,
+        data_as_of: freshness.data_as_of ?? null,
+        attention_count: freshness.attention_count ?? 0,
+      },
     };
     if (view === "settings") {
       const [
@@ -5359,20 +5371,6 @@ function freshnessSentence(freshness) {
     : "No successful account sync has completed yet.";
 }
 
-// Page headers say when data last arrived and whether a source needs a
-// look. The conservative oldest-source data_as_of stays in API envelopes.
-export function freshnessLabel(freshness = {}, now = new Date()) {
-  const synced = relativeTimeLabel(
-    freshness.last_synced_at ?? freshness.data_as_of,
-    now,
-  );
-  if (!synced) return "Waiting for first sync";
-  const attention = Number(freshness.attention_count ?? 0);
-  return attention > 0
-    ? `Synced ${synced} · ${attention} source${attention === 1 ? " needs" : "s need"} attention`
-    : `Synced ${synced}`;
-}
-
 function insightTitle(section) {
   return {
     weekly: "Weekly changes",
@@ -5991,6 +5989,7 @@ function webAccount(account, now = new Date()) {
         ? null
         : account.freshness.synced_at ?? null,
     syncStatus: account.freshness.status,
+    syncLabel: account.freshness.status === "partial" ? "Partial sync" : "Synced",
     freshness:
       account.ingestion_method === "csv"
         ? account.freshness.posted_through_on

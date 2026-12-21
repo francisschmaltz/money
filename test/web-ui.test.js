@@ -9,6 +9,10 @@ import {
   formatMoney,
   viewHelpers,
 } from "../app/routes/web.js";
+import {
+  readScopeMiddleware,
+  recordReadCacheTiming,
+} from "../app/db/readScope.js";
 import { buildDemoModel } from "../app/demo/webFixtures.js";
 import {
   createDemoFinanceService,
@@ -105,17 +109,16 @@ test("page cache timing is bounded and safe for Server-Timing", async () => {
   app.set("views", viewsRoot);
   app.set("view engine", "ejs");
   const planning = createDemoPlanningService();
+  app.use(readScopeMiddleware);
   app.use(createWebRouter({
     demoMode: true,
     planningService: {
-      async getSafeToSpend(input, req) {
-        req.readModelTimings = [
-          {
-            model: "dashboard\"\r\nx-private",
-            outcome: "hit",
-            totalMs: 12.3,
-          },
-        ];
+      async getSafeToSpend(input) {
+        recordReadCacheTiming({
+          operation: "planning.getSafeToSpend\"\r\nx-private",
+          outcome: "memory",
+          ms: 12.3,
+        });
         return planning.getSafeToSpend(input);
       },
     },
@@ -124,7 +127,7 @@ test("page cache timing is bounded and safe for Server-Timing", async () => {
   const response = await request(app).get("/").expect(200);
   assert.equal(
     response.headers["server-timing"],
-    'read-model-dashboard-x-private;dur=12.3;desc="hit"',
+    'cache-planning-getsafetospend-x-private;dur=12.3;desc="memory"',
   );
   assert.doesNotMatch(response.headers["server-timing"], /[\r\n]/);
 });

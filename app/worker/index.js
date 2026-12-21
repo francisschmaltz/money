@@ -11,13 +11,7 @@ import {
 } from "./financeWorker.js";
 
 const NIGHTLY_RETRY_MS = 5 * 60_000;
-const SIX_HOUR_WARM_RETRY_DELAYS_MS = Object.freeze([
-  15_000,
-  60_000,
-  5 * 60_000,
-  15 * 60_000,
-  30 * 60_000,
-]);
+const WARM_INTERVAL_MS = 6 * 60 * 60_000;
 
 export {
   FinanceWorker,
@@ -25,92 +19,44 @@ export {
   enqueueNightlyFinanceJobs,
 } from "./financeWorker.js";
 
-export async function startReadModelWarmSchedule({
-  readModelService,
-  readModelPublisher,
+/**
+ * Advances the revision at startup, so entries cached by an earlier build
+ * are never served, then keeps the cache warm when the workspace day turns
+ * (keys carry the day) and every six hours (entries expire after twelve).
+ */
+export async function startReadCacheSchedule({
+  readCache,
   setIntervalImpl = setInterval,
   clearIntervalImpl = clearInterval,
-  setTimeoutImpl = setTimeout,
-  clearTimeoutImpl = clearTimeout,
+  now = () => Date.now(),
 } = {}) {
-  if (
-    !readModelService ||
-    !readModelPublisher ||
-    readModelService.status?.() === "disabled"
-  ) {
-    return { close() {} };
-  }
-
-  let rolloverToken = await readModelService.rolloverToken();
-  if (typeof readModelPublisher.publishClockBoundary === "function") {
-    await readModelPublisher.publishClockBoundary(
-      "startup",
-      rolloverToken,
-    );
-  } else {
-    await readModelPublisher.publish("startup");
-  }
-  let closed = false;
-  const retryTimers = new Set();
-  const queueSixHourWarm = async (attempt = 0) => {
+  if (!readCache) return { close() {} };
+  await readCache.bump("startup");
+  if (readCache.status() === "disabled") return { close() {} };
+  let day = await readCache.day().catch(() => null);
+  let warmedAt = now();
+  const timer = setIntervalImpl(async () => {
     try {
-      await readModelPublisher.queueWarm(
-        "six-hour",
-        null,
-        { strict: true },
-      );
-    } catch {
-      if (closed || attempt >= SIX_HOUR_WARM_RETRY_DELAYS_MS.length) {
-        return;
-      }
-      const timer = setTimeoutImpl(() => {
-        retryTimers.delete(timer);
-        return queueSixHourWarm(attempt + 1);
-      }, SIX_HOUR_WARM_RETRY_DELAYS_MS[attempt]);
-      retryTimers.add(timer);
-      timer.unref?.();
+      const today = await readCache.day();
+      const reason = today !== day
+        ? "date-rollover"
+        : now() - warmedAt >= WARM_INTERVAL_MS
+          ? "six-hour"
+          : null;
+      if (!reason) return;
+      day = today;
+      warmedAt = now();
+      await readCache.queueWarm(reason);
+    } catch (error) {
+      log("warn", "Read cache schedule check failed", {
+        error: error?.message,
+      });
     }
-  };
-  const sixHourTimer = setIntervalImpl(
-    () => queueSixHourWarm(),
-    6 * 60 * 60_000,
-  );
-  sixHourTimer.unref?.();
-
-  const rolloverTimer = setIntervalImpl(
-    () =>
-      Promise.resolve(readModelService.rolloverToken())
-        .then(async (nextToken) => {
-          if (nextToken === rolloverToken) return;
-          if (
-            typeof readModelPublisher.publishClockBoundary ===
-            "function"
-          ) {
-            await readModelPublisher.publishClockBoundary(
-              "date-rollover",
-              nextToken,
-            );
-          } else {
-            await readModelPublisher.publish("date-rollover");
-          }
-          rolloverToken = nextToken;
-        })
-        .catch((error) =>
-          log("warn", "Read-model date rollover failed", {
-            error: error?.message,
-          }),
-        ),
-    60_000,
-  );
-  rolloverTimer.unref?.();
-
+  }, 60_000);
+  timer.unref?.();
   return {
     close() {
-      closed = true;
-      clearIntervalImpl(sixHourTimer);
-      clearIntervalImpl(rolloverTimer);
-      for (const timer of retryTimers) clearTimeoutImpl(timer);
-      retryTimers.clear();
+      clearIntervalImpl(timer);
     },
   };
 }
@@ -127,8 +73,7 @@ export async function startFinanceWorker(
     jobQueue: queue,
     plaidSyncService,
     planningService,
-    readModelService = null,
-    readModelPublisher = null,
+    readCache = null,
     narrativeService: runtimeNarrativeService,
   } = applicationRuntime ?? {};
   const missing = [
@@ -165,13 +110,12 @@ export async function startFinanceWorker(
     recurringService,
     insightService,
     planningService,
-    readModelService,
-    readModelPublisher,
+    readCache,
     pollIntervalMs: config.worker.pollIntervalMs,
   });
 
   let nightlyTimer = null;
-  let readModelWarmSchedule = null;
+  let readCacheSchedule = null;
   let closed = false;
   const armNightly = (delayMs) => {
     if (closed) return;
@@ -198,20 +142,14 @@ export async function startFinanceWorker(
     }
     armNightly(target.getTime() - Date.now() + 60_000);
   };
-  const scheduleReadModelWarmers = async () => {
-    readModelWarmSchedule = await startReadModelWarmSchedule({
-      readModelService,
-      readModelPublisher,
-    });
-  };
   try {
     await worker.start();
     await scheduleNightly();
-    await scheduleReadModelWarmers();
+    readCacheSchedule = await startReadCacheSchedule({ readCache });
     onReady?.();
   } catch (error) {
     if (nightlyTimer) clearTimeout(nightlyTimer);
-    readModelWarmSchedule?.close();
+    readCacheSchedule?.close();
     await worker.stop().catch(() => {});
     throw error;
   }
@@ -221,7 +159,7 @@ export async function startFinanceWorker(
     async close() {
       closed = true;
       if (nightlyTimer) clearTimeout(nightlyTimer);
-      readModelWarmSchedule?.close();
+      readCacheSchedule?.close();
       await worker.stop();
     },
   };
