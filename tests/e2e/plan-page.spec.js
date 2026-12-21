@@ -280,9 +280,12 @@ test("Plan keeps one Safe to Spend card and a fixed, editable budget", async ({
       page.getByRole("row", { name: /^Airlines / }),
     ).toBeVisible();
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page
       .getByRole("row", { name: /^Airlines / })
+      .getByRole("button", { name: "Remove" })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Remove this budget?" })
       .getByRole("button", { name: "Remove" })
       .click();
     await expect(page.getByRole("row", { name: /^Airlines / })).toHaveCount(0);

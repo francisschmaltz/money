@@ -110,7 +110,25 @@ test("Settings insight controls call the protected toggle, run, and clear endpoi
   assert.match(controls, /\/api\/v1\/settings\/insights\/run/);
   assert.match(controls, /data-insights-clear/);
   assert.match(controls, /method: "DELETE"/);
-  assert.match(controls, /window\.confirm\(warning\)/);
+  assert.match(controls, /await confirmAction\(\{[\s\S]*?message: warning,/);
+});
+
+test("browser JSON calls share one CSRF helper and confirmations stay styled", async () => {
+  const money = await readFile(
+    path.resolve("app/public/js/money.js"),
+    "utf8",
+  );
+  const start = money.indexOf("async function api(");
+  const end = money.indexOf("function confirmAction(", start);
+  const apiHelper = money.slice(start, end);
+
+  assert.ok(start >= 0);
+  assert.ok(end > start);
+  assert.match(apiHelper, /"X-CSRF-Token":/);
+  assert.match(apiHelper, /error\.status = response\.status;/);
+  assert.equal(money.match(/meta\[name="csrf-token"\]/g)?.length, 1);
+  assert.doesNotMatch(money, /window\.confirm\(/);
+  assert.match(money, /dialog\.className = "insight-confirm-dialog";/);
 });
 
 test("manual asset entry accepts formatted money and refreshes saved production data", async () => {
@@ -267,7 +285,7 @@ test("insight bulk selection sends one guarded batch action", async () => {
   assert.match(bulkActions, /finding_ids: findingIds/);
   assert.match(bulkActions, /reason_code: reason\?\.value/);
   assert.match(bulkActions, /\/api\/v1\/insights\/batch-action/);
-  assert.match(bulkActions, /"X-CSRF-Token": csrfToken/);
+  assert.match(bulkActions, /await api\("\/api\/v1\/insights\/batch-action"/);
   assert.doesNotMatch(bulkActions, /action === "delete"/);
 });
 

@@ -87,7 +87,10 @@ test("pending edit recovery browser code sends CSRF-protected explicit actions",
   assert.ok(start >= 0);
   assert.ok(end > start);
   assert.match(recoveryCode, /transaction_id: transactionId/);
-  assert.match(recoveryCode, /"X-CSRF-Token": csrfToken/);
+  assert.match(
+    recoveryCode,
+    /await api\(endpoint, \{ method: "POST", body \}\)/,
+  );
   assert.match(recoveryCode, /This cannot be undone/);
   assert.match(recoveryCode, /window\.location\.reload\(\)/);
   assert.match(css, /\.pending-edit-recoveries/);
