@@ -6865,8 +6865,65 @@
     });
   }
 
+  // The date-sorted ledger gets a header per day. A timestamped row is placed
+  // by the viewer's local day, the same day its time shows, so a header never
+  // contradicts its rows; date-only rows are calendar days and stay in UTC.
+  function ledgerDays() {
+    const list = document.querySelector("[data-ledger-days]");
+    if (!list) return;
+    const localDay = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    const calendarDay = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    const timeOfDay = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    let previousKey = "";
+    let group = null;
+    list.querySelectorAll(".transaction-row").forEach((row) => {
+      const time = row.querySelector(".transaction-row__when time");
+      if (!time) return;
+      const instant = new Date(time.dataset.localDateTime || "");
+      let key;
+      let label;
+      if (Number.isFinite(instant.getTime())) {
+        key = localDay.format(instant);
+        label = key;
+        time.textContent = timeOfDay.format(instant);
+      } else {
+        key = time.getAttribute("datetime").slice(0, 10);
+        label = calendarDay.format(new Date(`${key}T00:00:00Z`));
+        time.hidden = true;
+      }
+      const item = row.closest("[data-bulk-transaction-row]") ?? row;
+      if (key !== previousKey) {
+        // Each day is its own block, so its sticky header leaves with it.
+        previousKey = key;
+        group = document.createElement("div");
+        group.className = "transaction-day-group";
+        const heading = document.createElement("h3");
+        heading.className = "transaction-day";
+        heading.textContent = label;
+        group.append(heading);
+        item.before(group);
+      }
+      group.append(item);
+    });
+  }
+
   function initialize() {
     localDateTimes();
+    ledgerDays();
     dismissibleNotifications();
     accountAliases();
     mobileNavigation();

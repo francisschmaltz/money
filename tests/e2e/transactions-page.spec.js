@@ -154,6 +154,15 @@ test("date-only transactions render without fake precision", async ({
   await expect(dateOnly).toHaveText("Jul 24, 2026");
   await expect(dateOnly).toHaveAttribute("datetime", "2026-07-24");
   await expect(dateOnly).not.toHaveAttribute("data-local-date-time", /.+/);
+  // The date-sorted ledger moves the date into a header for the day.
+  await expect(dateOnly).toBeHidden();
+  await expect(
+    page
+      .locator(".transaction-day-group", {
+        has: page.locator(`.transaction-row[href*="transaction=${appleServices}"]`),
+      })
+      .locator(".transaction-day"),
+  ).toHaveText("Fri, Jul 24, 2026");
   const rowDates = await page
     .locator(".transaction-row time:not([data-local-date-time])")
     .allTextContents();
@@ -161,6 +170,10 @@ test("date-only transactions render without fake precision", async ({
   for (const text of rowDates) {
     expect(text.trim()).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
   }
+
+  await page.goto("/transactions?sort=merchant");
+  await expect(page.locator(".transaction-row").first()).toBeVisible();
+  await expect(page.locator(".transaction-day")).toHaveCount(0);
 
   await page.goto(`/transactions?transaction=${appleServices}`);
   const detailDate = page.locator(".selected-detail time").first();
@@ -180,16 +193,27 @@ test.fixme("precise transaction times use the browser timezone", async ({
     .locator(".transaction-row time[data-local-date-time]")
     .first();
   const instant = await precise.getAttribute("datetime");
-  const expected = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Los_Angeles",
+  const local = (options) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      ...options,
+    }).format(new Date(instant));
+  const expected = local({
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(instant));
-  await expect(precise).toHaveText(expected);
-  await expect(precise).not.toContainText(/GMT|:\d{2}:\d{2}/);
+  });
+  // In the ledger the row shows the local time under its local day.
+  await expect(precise).toHaveText(local({ hour: "numeric", minute: "2-digit" }));
+  await expect(
+    page
+      .locator(".transaction-day-group", { has: precise })
+      .locator(".transaction-day"),
+  ).toHaveText(
+    local({ weekday: "short", month: "short", day: "numeric", year: "numeric" }),
+  );
 
   const href = await precise
     .locator("xpath=ancestor::a[contains(@class, 'transaction-row')]")

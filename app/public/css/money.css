@@ -123,6 +123,7 @@
   --space-6: 32px;
   --space-7: 48px;
   --card-pad: 20px;
+  --site-header-height: 68px;
   /* Controls: buttons, segmented controls, tags, icon buttons and fields
      share one height. */
   --control-height: 28px;
@@ -449,7 +450,7 @@ h3 {
 
 .site-header__inner {
   width: min(calc(100% - 40px), var(--max-width));
-  height: 68px;
+  height: var(--site-header-height);
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -1682,7 +1683,7 @@ h3 {
 .insight-selection-bar {
   position: sticky;
   z-index: 24;
-  top: 76px;
+  top: calc(var(--site-header-height) + var(--space-2));
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -2110,6 +2111,37 @@ h3 {
 
 .transaction-list--ledger .transaction-row {
   min-height: 72px;
+}
+
+.transaction-row__pending::before {
+  content: " · ";
+}
+
+.transaction-row__when time[hidden] + .transaction-row__pending::before {
+  content: none;
+}
+
+/* A day header in the date-sorted ledger stays under the site header while
+   its day scrolls past. */
+.transaction-day {
+  position: sticky;
+  z-index: 2;
+  top: var(--site-header-height);
+  margin: 0 calc(var(--card-pad) * -1);
+  padding: var(--space-1) var(--card-pad);
+  border-block: 1px solid var(--line);
+  background: var(--surface-muted);
+  color: var(--ink-soft);
+  font-family: var(--font-system);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.transaction-day + .transaction-row,
+.transaction-day + .transaction-select-row,
+.transaction-day + .transaction-select-row .transaction-row {
+  border-top: 0;
 }
 
 .transaction-list-actions {
@@ -3496,7 +3528,7 @@ h3 {
 .settings-nav {
   position: sticky;
   z-index: 10;
-  top: 78px;
+  top: calc(var(--site-header-height) + 10px);
   display: flex;
   margin-bottom: 12px;
   overflow-x: auto;
@@ -6091,8 +6123,8 @@ kbd {
     font-size: var(--text-body);
   }
 
-  .site-header__inner {
-    height: 60px;
+  :root {
+    --site-header-height: 60px;
   }
 
   .keyboard-hint {
@@ -6206,7 +6238,6 @@ kbd {
   }
 
   .insight-selection-bar {
-    top: 68px;
     align-items: stretch;
   }
 
@@ -6373,6 +6404,11 @@ kbd {
 
   .transaction-row__meta span {
     display: none;
+  }
+
+  /* The ledger's actions take their own row under the heading. */
+  .card-heading:has(> .transaction-list-actions) {
+    flex-wrap: wrap;
   }
 
   .transaction-list-actions {

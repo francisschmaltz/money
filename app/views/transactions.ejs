@@ -1063,7 +1063,7 @@
           <button class="button button--ghost" type="button" data-bulk-select-cancel>Cancel</button>
         </div>
       <% } %>
-      <div class="transaction-list transaction-list--ledger">
+      <div class="transaction-list transaction-list--ledger"<% if (selectedTransactionSort === "date") { %> data-ledger-days<% } %>>
         <% transactions.forEach((transaction) => { %>
           <%- include("partials/transaction-row", { transaction, selectable: true }) %>
         <% }) %>
