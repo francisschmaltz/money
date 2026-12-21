@@ -60,7 +60,10 @@ test("all primary finance views render with shared navigation and local assets",
       formatRulesSection: "rules",
     });
     assert.match(html, /\/vendor\/phosphor\/regular\/style\.css/);
-    assert.match(html, /\/vendor\/chart\/chart\.umd\.js/);
+    assert.equal(
+      /\/vendor\/chart\/chart\.umd\.js/.test(html),
+      ["/", "/transactions", "/portfolio", "/credit"].includes(activePath),
+    );
     assert.match(html, /data-search-dialog/);
     if (activePath !== "/settings") {
       assert.match(html, new RegExp(`href="${activePath === "/" ? "\\/" : activePath}" aria-current="page"`));
@@ -138,7 +141,7 @@ test("Plaid OAuth callback renders a resumable authenticated return page", async
   assert.match(response.text, /data-page="plaid-oauth"/);
   assert.match(response.text, /data-plaid-oauth-return/);
   assert.match(response.text, /Returning to Plaid/);
-  assert.match(response.text, /\/js\/money\.js\?v=34/);
+  assert.match(response.text, /\/js\/money\.js/);
   assert.doesNotMatch(response.text, /data-search-dialog/);
 });
 

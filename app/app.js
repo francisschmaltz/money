@@ -6,6 +6,8 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
+import { createAssetRegistry } from "./assets.js";
+import { compressResponses } from "./compression.js";
 import { createAuth, createSessionMiddleware, identityForStoredIdentity, requireAdmin, requireUser } from "./auth.js";
 import { createMobileAuth } from "./mobileAuth.js";
 import { readiness } from "./config.js";
@@ -25,7 +27,6 @@ import {
   scopedBearerAuth,
 } from "./security.js";
 
-const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const applicationRoot = fileURLToPath(new URL("./", import.meta.url));
 
 function requestId() {
@@ -44,13 +45,6 @@ function mcpMethodNotAllowed(_request, response) {
       },
       id: null,
     });
-}
-
-export function stableAssetCacheOptions(config) {
-  return {
-    immutable: false,
-    maxAge: config.production ? "1h" : 0,
-  };
 }
 
 export function contentSecurityPolicyDirectives(config) {
@@ -126,6 +120,7 @@ export function createApp({
   oidcConfiguration = null,
   mapkitTokenProvider = null,
   readModelService = null,
+  assets = createAssetRegistry({ reloadOnChange: !config?.production }),
 } = {}) {
   if (!config) throw new TypeError("config is required.");
 
@@ -143,12 +138,14 @@ export function createApp({
   if (config.trustProxy) app.set("trust proxy", 1);
   app.set("views", path.join(applicationRoot, "views"));
   app.set("view engine", "ejs");
+  app.locals.asset = assets.url;
 
   app.use((request, response, next) => {
     request.id = request.get("x-request-id")?.slice(0, 128) || requestId();
     response.set("X-Request-ID", request.id);
     next();
   });
+  app.use(compressResponses());
 
   app.use(
     helmet({
@@ -188,34 +185,7 @@ export function createApp({
   );
   app.use(express.urlencoded({ extended: false, limit: "32kb" }));
 
-  app.use(
-    "/css",
-    express.static(
-      path.join(applicationRoot, "public/css"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/js",
-    express.static(
-      path.join(applicationRoot, "public/js"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/vendor/phosphor",
-    express.static(
-      path.join(projectRoot, "node_modules/@phosphor-icons/web/src"),
-      stableAssetCacheOptions(config),
-    ),
-  );
-  app.use(
-    "/vendor/chart",
-    express.static(
-      path.join(projectRoot, "node_modules/chart.js/dist"),
-      stableAssetCacheOptions(config),
-    ),
-  );
+  app.use(assets.middleware);
 
   app.get("/health/live", (_request, response) => {
     response.json({ status: "ok" });

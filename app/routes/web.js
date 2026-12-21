@@ -166,6 +166,7 @@ export function createWebRouter({
   }
 
   router.use((req, res, next) => {
+    res.set("Cache-Control", "private, no-cache");
     res.locals.formatMoney = formatMoney;
     res.locals.currentPath = req.path;
     res.locals.query = req.query;
