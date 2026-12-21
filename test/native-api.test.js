@@ -3,11 +3,13 @@ import test from "node:test";
 import express from "express";
 import request from "supertest";
 import { createApiRouter } from "../app/routes/api.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
 import { FinanceService } from "../app/services/financeService.js";
+import { demoServices } from "./support/demo.js";
 
-function api({ financeService = createDemoFinanceService(), planningService, isAdmin = true, ...options } = {}) {
+// The demo tests only read, so they share one seeded demo runtime.
+const demo = await demoServices(test);
+
+function api({ financeService = demo.financeService, planningService = demo.planningService, isAdmin = true, ...options } = {}) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -16,7 +18,7 @@ function api({ financeService = createDemoFinanceService(), planningService, isA
   });
   app.use(createApiRouter({
     financeService,
-    planningService: planningService ?? createDemoPlanningService({ financeService }),
+    planningService,
     requireAdmin: (req, res, next) => req.user.isAdmin ? next() : res.status(403).json({ error: "forbidden" }),
     ...options,
   }));
@@ -58,15 +60,19 @@ test("member category reads and budget choices work while connection inventory s
   await request(app).post("/api/v1/categories").send({ name: "Forbidden" }).expect(403);
 });
 
-test("native insight pages include active/archive detail without MCP delivery caps", async () => {
-  const app = api();
+test("native insight pages include active/archive detail without MCP delivery caps", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const app = api({ financeService, planningService });
   const first = await request(app).get("/api/v1/insight-feed?limit=2").expect(200);
   assert.equal(first.body.data.findings.length, 2);
   assert.equal(first.body.data.page_info.has_more, true);
   const second = await request(app).get("/api/v1/insight-feed").query({ limit: 2, cursor: first.body.data.page_info.next_cursor }).expect(200);
   assert.ok(second.body.data.findings.every((row) => !first.body.data.findings.some((previous) => previous.id === row.id)));
+  // A freshly seeded household has archived nothing yet.
+  const archivedId = first.body.data.findings[0].id;
+  await request(app).post(`/api/v1/insights/${archivedId}/actions/archive`).expect(200);
   const archive = await request(app).get("/api/v1/insight-feed?view=archive").expect(200);
-  assert.ok(archive.body.data.findings.length);
+  assert.ok(archive.body.data.findings.some((row) => row.id === archivedId));
   assert.ok(archive.body.data.findings.every((row) => row.state !== "active"));
   const id = archive.body.data.findings[0].id;
   const detail = await request(app).get(`/api/v1/insights/${id}`).expect(200);

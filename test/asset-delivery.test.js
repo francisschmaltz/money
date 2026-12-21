@@ -6,8 +6,7 @@ import request from "supertest";
 
 import { createApp } from "../app/app.js";
 import { loadConfig } from "../app/config.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoAppearancePreferenceService } from "../app/services/appearancePreferenceService.js";
+import { demoServices } from "./support/demo.js";
 
 // superagent decodes gzip and brotli; keep the decoded bytes as a Buffer.
 function rawBody(response, callback) {
@@ -18,15 +17,18 @@ function rawBody(response, callback) {
 
 const wireBytes = (response) => Number(response.headers["content-length"]);
 
-function demoApp() {
+async function demoApp(t) {
   const config = loadConfig(
     { NODE_ENV: "test", AUTH_MODE: "mock", DEMO_MODE: "true" },
     [],
   );
+  const { financeService, planningService, appearancePreferenceService } =
+    await demoServices(t, { config });
   return createApp({
     config,
-    financeService: createDemoFinanceService(),
-    appearancePreferenceService: createDemoAppearancePreferenceService(),
+    financeService,
+    planningService,
+    appearancePreferenceService,
   });
 }
 
@@ -40,8 +42,8 @@ async function page(agent, path) {
   return { response, html: response.body.toString("utf8") };
 }
 
-test("pages reference content-hashed assets and load charts only where drawn", async () => {
-  const agent = request.agent(demoApp());
+test("pages reference content-hashed assets and load charts only where drawn", async (t) => {
+  const agent = request.agent(await demoApp(t));
   const dashboard = await page(agent, "/");
   assert.equal(dashboard.response.headers["content-encoding"], "br");
   assert.equal(dashboard.response.headers["cache-control"], "private, no-cache");
@@ -55,8 +57,8 @@ test("pages reference content-hashed assets and load charts only where drawn", a
   assert.doesNotMatch(insights.html, /\/js\/transactions\.js/);
 });
 
-test("hashed assets are immutable, compressed, and revalidate by ETag", async () => {
-  const app = demoApp();
+test("hashed assets are immutable, compressed, and revalidate by ETag", async (t) => {
+  const app = await demoApp(t);
   const { html } = await page(request.agent(app), "/");
   const url = html.match(/\/js\/money\.js\?v=[\w-]{12}/)[0];
   const source = await readFile("app/public/js/money.js");
@@ -92,8 +94,8 @@ test("hashed assets are immutable, compressed, and revalidate by ETag", async ()
   await request(app).get("/js/unknown.js").expect(404);
 });
 
-test("JSON responses compress above the threshold and small ones pass through", async () => {
-  const app = demoApp();
+test("JSON responses compress above the threshold and small ones pass through", async (t) => {
+  const app = await demoApp(t);
   const small = await request(app)
     .get("/health/live")
     .set("Accept-Encoding", "gzip")

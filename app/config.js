@@ -83,6 +83,10 @@ export function loadConfig(environment = process.env, argv = process.argv.slice(
   const demoScenario = demoScenarioSchema.parse(
     environment.DEMO_SCENARIO || "default",
   );
+  const demoNow = String(environment.DEMO_NOW || "").trim();
+  if (demoNow && (!demoMode || Number.isNaN(Date.parse(demoNow)))) {
+    throw new Error("DEMO_NOW must be an ISO time and needs DEMO_MODE=true.");
+  }
   const readModelCacheMode = readModelCacheModeSchema.parse(
     environment.READ_MODEL_CACHE_MODE || "off",
   );
@@ -150,6 +154,7 @@ export function loadConfig(environment = process.env, argv = process.argv.slice(
     trustProxy: boolean(environment.TRUST_PROXY),
     demoMode,
     demoScenario,
+    demoNow,
     mobile: { appleTeamId },
     database: {
       url: databaseUrl,

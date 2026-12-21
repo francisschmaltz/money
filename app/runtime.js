@@ -6,17 +6,13 @@ import {
   PgPlaidSecretRepository,
 } from "./db/index.js";
 import { createPlaidProvider } from "./providers/index.js";
-import { createDemoFinanceService } from "./services/demoFinanceService.js";
-import { createDemoPlanningService } from "./services/demoPlanningService.js";
+import { PlaidApiError } from "./providers/plaidProvider.js";
 import { createFinanceService } from "./services/financeService.js";
 import { LmStudioNarrativeService } from "./services/narrativeService.js";
 import { createPlanningService } from "./services/planningService.js";
 import { createPlaidSyncService } from "./services/plaidSyncService.js";
 import { createAppleCardImportService } from "./services/appleCardImportService.js";
-import {
-  createAppearancePreferenceService,
-  createDemoAppearancePreferenceService,
-} from "./services/appearancePreferenceService.js";
+import { createAppearancePreferenceService } from "./services/appearancePreferenceService.js";
 import {
   cachedService,
   closeReadCacheRedis,
@@ -47,34 +43,26 @@ const FINANCE_READS = [
   "listTransactionSplits",
 ];
 
-export function createRuntime(config) {
+// Without Plaid keys (the keyless demo) every Plaid call fails cleanly
+// instead of reaching Plaid; with sandbox keys the demo links for real.
+async function plaidNotConfigured() {
+  throw new PlaidApiError(
+    "Plaid is not configured. Set PLAID_CLIENT_ID and PLAID_SECRET.",
+    { status: 503 },
+  );
+}
+
+/**
+ * Builds the services over `pool` when one is given (demo mode passes a
+ * seeded PGlite), otherwise over a PostgreSQL pool from the config.
+ */
+export function createRuntime(config, { pool: givenPool = null } = {}) {
   const narrativeService = new LmStudioNarrativeService({
     endpoint: config.lmStudio.baseUrl,
     model: config.lmStudio.model,
     apiKey: config.lmStudio.apiKey,
   });
-  if (config.demoMode) {
-    const financeService = createDemoFinanceService({
-      scenario: config.demoScenario,
-    });
-    return {
-      pool: null,
-      narrativeService,
-      appearancePreferenceService:
-        createDemoAppearancePreferenceService(),
-      financeService,
-      planningService: createDemoPlanningService({
-        scenario: config.demoScenario,
-        financeService,
-      }),
-      plaidSyncService: null,
-      appleCardImportService: null,
-      jobQueue: null,
-      async close() {},
-    };
-  }
-
-  const pool = createPgPool({
+  const pool = givenPool ?? createPgPool({
     connectionString: config.database.url,
     ssl: config.database.ssl,
     sslRejectUnauthorized: config.database.sslRejectUnauthorized,
@@ -101,11 +89,13 @@ export function createRuntime(config) {
     publishReadModelRevision: ({ client, reason }) =>
       readCache.queueWarm(reason, client),
   });
+  const plaidConfigured = Boolean(config.plaid.clientId && config.plaid.secret);
   const provider = createPlaidProvider({
-    clientId: config.plaid.clientId,
-    secret: config.plaid.secret,
+    clientId: config.plaid.clientId || "not-configured",
+    secret: config.plaid.secret || "not-configured",
     environment: config.plaid.environment,
     webhookUrl: config.plaid.webhookUrl,
+    ...(plaidConfigured ? {} : { fetchImpl: plaidNotConfigured }),
   });
   const rawFinanceService = createFinanceService({
     repository: readRepository,

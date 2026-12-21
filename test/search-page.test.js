@@ -6,7 +6,7 @@ import express from "express";
 import request from "supertest";
 
 import { createWebRouter } from "../app/routes/web.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
+import { demoServices } from "./support/demo.js";
 
 const viewsRoot = fileURLToPath(new URL("../app/views/", import.meta.url));
 const entityTypes = [
@@ -73,7 +73,6 @@ function tagWithAttribute(html, tag, attribute) {
 test("search page is authenticated", async () => {
   const guardedPaths = [];
   const app = webApp({
-    demoMode: true,
     requireAuth(request, response) {
       guardedPaths.push(request.path);
       response.status(401).send("sign in");
@@ -282,31 +281,44 @@ test("API search supports every entity filter", async () => {
   );
 });
 
-test("demo fallback and demo service both return insight search results", async () => {
-  const fallback = await request(webApp({ demoMode: true }))
-    .get("/api/search?q=Dining&entity_type=insight")
+test("insight filter returns only the seeded insights that match", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const app = webApp({ financeService, planningService });
+  const insightsPage = await financeService.getPageData("insights", {
+    query: {},
+    user: { id: "demo-user" },
+  });
+  const expectedTitles = Object.values(insightsPage.insights)
+    .flat()
+    .map((insight) => insight.title)
+    .filter((title) => /\bSpotify\b/.test(title))
+    .sort();
+  assert.ok(expectedTitles.length > 0, "expected a seeded Spotify insight");
+
+  const everything = await request(app)
+    .get("/api/search?q=Spotify&limit=50")
     .expect(200);
-  const service = await request(
-    webApp({
-      demoMode: true,
-      financeService: createDemoFinanceService(),
-    }),
-  )
-    .get("/api/search?q=Dining&entity_type=insight")
+  const insights = await request(app)
+    .get("/api/search?q=Spotify&entity_type=insight")
     .expect(200);
 
-  assert.ok(fallback.body.returned_count > 0);
-  assert.ok(service.body.returned_count > 0);
+  assert.ok(
+    everything.body.groups.some((group) => group.label !== "Insights"),
+    "an unfiltered search should also find non-insight results",
+  );
+  assert.deepEqual(insights.body.entity_types, ["insight"]);
   assert.deepEqual(
-    service.body.groups.map((group) => group.label),
+    insights.body.groups.map((group) => group.label),
     ["Insights"],
   );
+  assert.equal(insights.body.returned_count, expectedTitles.length);
   assert.deepEqual(
-    fallback.body.groups.map((group) => group.label),
-    ["Insights"],
+    insights.body.groups[0].items.map((item) => item.title).sort(),
+    expectedTitles,
   );
-  assert.ok(service.body.returned_count <= 50);
-  assert.ok(fallback.body.returned_count <= 50);
+  for (const item of insights.body.groups[0].items) {
+    assert.match(item.url, /^\/insights\?finding=/);
+  }
 });
 
 test("server-rendered search escapes hostile values and rejects off-origin paths", async () => {
@@ -352,8 +364,9 @@ test("server-rendered search escapes hostile values and rejects off-origin paths
   );
 });
 
-test("shared navigation points to full search while non-search pages keep the modal", async () => {
-  const app = webApp({ demoMode: true });
+test("shared navigation points to full search while non-search pages keep the modal", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const app = webApp({ financeService, planningService });
   const dashboard = await request(app).get("/").expect(200);
   const transactions = await request(app).get("/transactions").expect(200);
   const search = await request(app).get("/search").expect(200);

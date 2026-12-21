@@ -1077,7 +1077,7 @@
         <% } %>
       </div>
       <div class="pagination">
-        <span>Showing <%= transactions.length %> transactions</span>
+        <span>Showing <%= transactions.length %> <%= transactions.length === 1 ? "transaction" : "transactions" %></span>
         <% if (typeof transactionPageInfo !== "undefined" && transactionPageInfo?.has_more && transactionPageInfo.next_cursor) { %>
           <a class="button button--secondary" href="/transactions?<%= new URLSearchParams({ ...query, sort: selectedTransactionSort, cursor: transactionPageInfo.next_cursor }).toString() %>">Next page</a>
         <% } else { %>

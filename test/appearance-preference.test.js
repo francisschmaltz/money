@@ -7,11 +7,10 @@ import request from "supertest";
 
 import { PgFinanceRepository } from "../app/db/financeRepository.js";
 import { createApiRouter } from "../app/routes/api.js";
-import { createRuntime } from "../app/runtime.js";
+import { demoServices } from "./support/demo.js";
 import {
   createAppearancePreferenceResolver,
   createAppearancePreferenceService,
-  createDemoAppearancePreferenceService,
 } from "../app/services/appearancePreferenceService.js";
 
 test("appearance migration defaults users to System and constrains the enum", async () => {
@@ -112,13 +111,6 @@ test("database and demo services enforce exact values with per-user state", asyn
     ["get", "member-1"],
     ["set", "member-1", "dark"],
   ]);
-
-  const demo = createDemoAppearancePreferenceService();
-  assert.equal(await demo.getAppearancePreference("member-1"), "system");
-  assert.equal(await demo.getAppearancePreference("member-2"), "system");
-  await demo.setAppearancePreference("member-1", "light");
-  assert.equal(await demo.getAppearancePreference("member-1"), "light");
-  assert.equal(await demo.getAppearancePreference("member-2"), "system");
 });
 
 function appearanceApi({ service, user = { id: "member-1" } } = {}) {
@@ -331,12 +323,8 @@ test("signed-out HTML always renders System even when the session has a preferen
   assert.equal(reads, 0);
 });
 
-test("demo runtime wires one process-local appearance service", async () => {
-  const runtime = createRuntime({
-    demoMode: true,
-    demoScenario: "default",
-    lmStudio: {},
-  });
+test("demo runtime stores appearance per member in its database", async (t) => {
+  const runtime = await demoServices(t);
 
   assert.equal(
     await runtime.appearancePreferenceService.getAppearancePreference(
@@ -354,5 +342,10 @@ test("demo runtime wires one process-local appearance service", async () => {
     ),
     "dark",
   );
-  await runtime.close();
+  assert.equal(
+    await runtime.appearancePreferenceService.getAppearancePreference(
+      "demo-partner",
+    ),
+    "system",
+  );
 });

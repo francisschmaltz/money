@@ -31,8 +31,12 @@ async function shutdown(signal) {
 
 try {
   const config = loadConfig();
-  runtime = createRuntime(config);
-  if (!config.demoMode) {
+  if (config.demoMode) {
+    // PGlite is a dev dependency, so production never loads the demo.
+    const { createDemoRuntime } = await import("./demo/index.js");
+    runtime = await createDemoRuntime(config);
+  } else {
+    runtime = createRuntime(config);
     const appliedMigrations = await migrate(runtime.pool);
     log("info", "Database migrations complete", {
       appliedCount: appliedMigrations.length,
@@ -45,12 +49,10 @@ try {
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
 
-  if (!config.demoMode) {
-    workerRuntime = await startFinanceWorker(config, {
-      applicationRuntime: runtime,
-      onReady: () => log("info", "Finance worker ready"),
-    });
-  }
+  workerRuntime = await startFinanceWorker(config, {
+    applicationRuntime: runtime,
+    onReady: () => log("info", "Finance worker ready"),
+  });
 
   server.listen(config.port, config.host, () => {
     log("info", "Money is listening", {

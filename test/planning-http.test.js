@@ -4,28 +4,67 @@ import test from "node:test";
 import request from "supertest";
 
 import { createApp } from "../app/app.js";
-import { loadConfig } from "../app/config.js";
 import {
   FINANCE_TOOL_NAMES,
   PLANNING_READ_TOOL_NAMES,
   PLANNING_WRITE_TOOL_NAMES,
 } from "../app/mcp/constants.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { formatMoney } from "../app/routes/web.js";
+import { demoConfig, demoServices } from "./support/demo.js";
 
-const config = loadConfig(
-  {
-    NODE_ENV: "test",
-    AUTH_MODE: "mock",
-    DEMO_MODE: "true",
-    PUBLIC_BASE_URL: "http://money.test",
-    MCP_BEARER_TOKEN: "read-only-token",
-    MCP_PLAN_WRITE_TOKEN: "planning-write-token",
-    MCP_ALLOWED_HOSTS: "money.test",
-    MCP_CARD_BASE_URL: "https://money.example.com",
-  },
-  [],
-);
+const config = demoConfig({
+  PUBLIC_BASE_URL: "http://money.test",
+  MCP_BEARER_TOKEN: "read-only-token",
+  MCP_PLAN_WRITE_TOKEN: "planning-write-token",
+  MCP_ALLOWED_HOSTS: "money.test",
+  MCP_CARD_BASE_URL: "https://money.example.com",
+});
+// Read-only tests share one seeded demo; tests that write get their own.
+const demo = await demoServices(test, { config });
+
+function demoApp({
+  financeService = demo.financeService,
+  planningService = demo.planningService,
+} = {}) {
+  return createApp({ config, financeService, planningService });
+}
+
+// The real service with some methods replaced, leaving the runtime intact.
+function withOverrides(service, overrides) {
+  return new Proxy(service, {
+    get(target, property) {
+      if (Object.hasOwn(overrides, property)) return overrides[property];
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Matches `value` as EJS renders it: HTML-escaped, then regex-escaped.
+function rendered(value) {
+  const html = String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&#34;")
+    .replaceAll("'", "&#39;");
+  return escapeRegExp(html);
+}
+
+async function latestPostedWholeFoods(financeService) {
+  const listed = await financeService.listTransactions({
+    search: "Whole Foods Market",
+    status: "posted",
+    limit: 1,
+  });
+  const [transaction] = listed.data.transactions;
+  assert.ok(transaction, "the demo ledger has a posted Whole Foods purchase");
+  return transaction;
+}
 
 function call(app, token, body) {
   return request(app)
@@ -37,11 +76,7 @@ function call(app, token, body) {
 }
 
 test("HTTP MCP discovery separates read and plan-write credentials", async () => {
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
-  });
+  const app = demoApp();
   const list = {
     jsonrpc: "2.0",
     id: 1,
@@ -74,12 +109,8 @@ test("HTTP MCP discovery separates read and plan-write credentials", async () =>
   assert.ok(writeNames.includes("set_budget_income_categories"));
 });
 
-test("only the plan credential can execute an idempotent audited write", async () => {
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
-  });
+test("only the plan credential can execute an idempotent audited write", async (t) => {
+  const app = demoApp(await demoServices(t, { config }));
   const requestBody = {
     jsonrpc: "2.0",
     id: 2,
@@ -130,15 +161,14 @@ test("only the plan credential can execute an idempotent audited write", async (
 });
 
 test("the Plan page renders the daily number, goals, schedules, and budgets", async () => {
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
-  });
+  const app = demoApp();
   const response = await request(app)
     .get("/plan?month=2030-01")
     .set("Host", "money.test")
     .expect(200);
+  const { budget, previousBudget } =
+    await demo.planningService.getPlanningOverview({ month_on: null });
+  const dining = budget.lines.find((line) => line.category === "Dining");
   assert.match(response.text, /Safe to Spend/);
   assert.match(response.text, /House down payment/);
   assert.match(response.text, /Every other Friday/);
@@ -148,40 +178,74 @@ test("the Plan page renders the daily number, goals, schedules, and budgets", as
   assert.match(response.text, /budget-row--total/);
   assert.match(
     response.text,
-    /href="\/transactions\?category=category_dining"/,
+    new RegExp(`href="/transactions\\?category=${dining.category_id}"`),
   );
-  assert.match(response.text, /\$71\.46 over/);
-  assert.match(response.text, /\$65\.70 under/);
+  // The demo budgets Housing, but rent is an obligation, not spending.
+  const housing = budget.lines.find((line) => line.category === "Housing");
+  assert.equal(housing.actual.amount_minor, 0);
+  assert.match(response.text, /\$2,450\.00 under/);
   assert.doesNotMatch(
     response.text,
-    /type="month"|Budget month|View month|Standing plan|July 2026 actuals/,
+    /type="month"|Budget month|View month|Standing plan|[A-Z][a-z]+ \d{4} actuals/,
   );
   assert.doesNotMatch(response.text, /Copy last month|Save month|Future default/);
   assert.doesNotMatch(response.text, /Add a budget category/);
   assert.doesNotMatch(response.text, /Model a scenario|Run scenario/);
   assert.match(response.text, /Allocation and plan history/);
 
+  // The total leads, then every budget line in the service's order, each
+  // showing its plan, actual, over/under status, and last month's actual.
   const totalIndex = response.text.indexOf("budget-row--total");
-  const utilitiesIndex = response.text.indexOf(
-    'href="/transactions?category=category_utilities"',
+  const lineIndexes = budget.lines.map((line) =>
+    response.text.indexOf(
+      `href="/transactions?category=${line.category_id}"`,
+    ),
   );
-  const otherIndex = response.text.indexOf(
-    'href="/transactions?category=category_other"',
+  assert.ok(budget.lines.length >= 5);
+  assert.ok(totalIndex >= 0 && totalIndex < lineIndexes[0]);
+  assert.deepEqual(
+    lineIndexes,
+    [...lineIndexes].sort((left, right) => left - right),
   );
-  assert.ok(totalIndex >= 0 && totalIndex < otherIndex);
-  assert.ok(utilitiesIndex >= 0 && utilitiesIndex < otherIndex);
-  assert.match(
-    response.text,
-    /href="\/transactions\?category=category_dining">Dining<\/a>[\s\S]*?budget-cell-label">Planned<\/span><span class="budget-cell-value">\$450\.00<\/span>[\s\S]*?budget-cell-label">Actual<\/span><span class="budget-cell-value">\$521\.46<\/span>[\s\S]*?budget-cell-label">Previous month<\/span><span class="budget-cell-value">\$460\.00<\/span>/,
+  const previousActuals = new Map(
+    previousBudget.category_actuals.map((row) => [row.category_id, row.actual]),
   );
+  const rows = response.text.split('role="row"');
+  const cell = (label, value) =>
+    `budget-cell-label">${label}</span><span class="budget-cell-value">${escapeRegExp(value)}</span>`;
+  for (const line of budget.lines) {
+    const row = rows.find((chunk) =>
+      chunk.includes(`href="/transactions?category=${line.category_id}"`),
+    );
+    const remaining = line.remaining.amount_minor;
+    const status =
+      remaining < 0
+        ? `${formatMoney({ ...line.remaining, amount_minor: -remaining })} over`
+        : remaining > 0
+          ? `${formatMoney(line.remaining)} under`
+          : "On budget";
+    const previous = previousActuals.get(line.category_id) ?? {
+      amount_minor: 0,
+      currency: "USD",
+    };
+    assert.ok(row, line.category);
+    assert.match(row, new RegExp(`>${rendered(line.category)}</a>`));
+    assert.match(
+      row,
+      new RegExp(
+        `${cell("Planned", formatMoney(line.planned))}[\\s\\S]*?` +
+          `${cell("Actual", formatMoney(line.actual))}[\\s\\S]*?` +
+          `${cell("Remaining", status)}[\\s\\S]*?` +
+          cell("Previous month", formatMoney(previous)),
+      ),
+      line.category,
+    );
+  }
+  assert.equal(dining.planned.amount_minor, 45_000);
 });
 
 test("the budget is view-only until edit mode is explicit", async () => {
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService: createDemoPlanningService(),
-  });
+  const app = demoApp();
   const response = await request(app)
     .get("/plan?edit_budget=1")
     .set("Host", "money.test")
@@ -211,12 +275,7 @@ test("the budget is view-only until edit mode is explicit", async () => {
 });
 
 test("Dashboard and Plan render one identical Safe to Spend card without a link", async () => {
-  const planningService = createDemoPlanningService();
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService,
-  });
+  const app = demoApp();
   const dashboard = await request(app)
     .get("/")
     .set("Host", "money.test")
@@ -233,7 +292,13 @@ test("Dashboard and Plan render one identical Safe to Spend card without a link"
   assert.ok(safeCard(dashboard.text));
   assert.equal(safeCard(dashboard.text), safeCard(plan.text));
   assert.match(dashboard.text, /<h2 id="safe-to-spend-heading">Safe to Spend<\/h2>/);
-  assert.match(dashboard.text, /class="display-money">\$32,734\.73<\/p>/);
+  const { data: safeToSpend } = await demo.planningService.getSafeToSpend({});
+  assert.match(
+    dashboard.text,
+    new RegExp(
+      `class="display-money">${escapeRegExp(formatMoney(safeToSpend.safe_to_spend))}</p>`,
+    ),
+  );
   assert.match(
     safeCard(dashboard.text),
     /Liquid cash[\s\S]*Credit card balances[\s\S]*Expected bills[\s\S]*Goals/,
@@ -248,59 +313,64 @@ test("Dashboard and Plan render one identical Safe to Spend card without a link"
   );
 });
 
-test("demo category drill-down projects saved splits into its ledger and detail", async () => {
-  const planningService = createDemoPlanningService();
+test("demo category drill-down projects saved splits into its ledger and detail", async (t) => {
+  const { financeService, planningService } = await demoServices(t, {
+    config,
+  });
+  const purchase = await latestPostedWholeFoods(financeService);
+  const amountMinor = purchase.amount.amount_minor;
   await planningService.splitTransaction({
-    transaction_id: "txn_whole_foods",
+    transaction_id: purchase.id,
     expected_version: 0,
     lines: [
-      { category: "Groceries", amount_minor: -8_842 },
+      { category: "Groceries", amount_minor: amountMinor + 5_000 },
       { category: "Other", amount_minor: -5_000 },
     ],
   });
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService,
-  });
+  const app = demoApp({ financeService, planningService });
 
   const response = await request(app)
-    .get(
-      "/transactions?category=Other&transaction=txn_whole_foods",
-    )
+    .get(`/transactions?category=Other&transaction=${purchase.id}`)
     .set("Host", "money.test")
     .expect(200);
 
+  const account = rendered(purchase.account.name);
   assert.match(
     response.text,
-    /href="\/transactions\?category=Other&amp;transaction=txn_whole_foods"/,
+    new RegExp(
+      `href="/transactions\\?category=Other&amp;transaction=${purchase.id}"`,
+    ),
   );
   assert.match(
     response.text,
-    /id="selected-transaction-heading">Whole Foods Market<\/h2>[\s\S]*?<p[^>]*>[\s\S]*?Other · Everyday checking<\/span>\s+· <time[\s\S]*?>Jul 25, 2026<\/time>[\s\S]*?Business[\s\S]*?<\/p>/,
+    new RegExp(
+      `id="selected-transaction-heading">Whole Foods Market</h2>[\\s\\S]*?<p[^>]*>[\\s\\S]*?Other · ${account}</span>\\s+· <time\\s+datetime="${purchase.date}"[\\s\\S]*?>[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})?</time>[\\s\\S]*?</p>`,
+    ),
   );
   assert.match(
     response.text,
-    /Whole Foods Market<\/strong>\s*<span[^>]*>Other · Everyday checking(?: · [^<]+)*<\/span>[\s\S]*?-\$50\.00/,
+    new RegExp(
+      `Whole Foods Market</strong>\\s*<span[^>]*>Other · ${account}(?: · [^<]+)*</span>[\\s\\S]*?-\\$50\\.00`,
+    ),
   );
-  assert.match(response.text, /data-source-amount="-13842"/);
+  assert.match(
+    response.text,
+    new RegExp(`data-source-amount="${amountMinor}"`),
+  );
   assert.match(
     response.text,
     /name="expected_version" value="1"/,
   );
-  assert.match(response.text, /Showing 1 transactions/);
+  assert.match(response.text, /Showing 1 transaction</);
 });
 
 test("the dashboard does not load the full family plan for Safe to Spend", async () => {
-  const planningService = createDemoPlanningService();
-  planningService.getPlanningOverview = async () => {
-    throw new Error("dashboard must not load the full family plan");
-  };
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService,
+  const planningService = withOverrides(demo.planningService, {
+    async getPlanningOverview() {
+      throw new Error("dashboard must not load the full family plan");
+    },
   });
+  const app = demoApp({ planningService });
 
   await request(app)
     .get("/")
@@ -309,11 +379,9 @@ test("the dashboard does not load the full family plan for Safe to Spend", async
 });
 
 test("the transaction goal picker uses every active goal, not the paginated goal list", async () => {
-  const planningService = createDemoPlanningService();
-  const getSafeToSpend =
-    planningService.getSafeToSpend.bind(planningService);
-  planningService.getSafeToSpend = async () => {
-    const result = await getSafeToSpend();
+  const purchase = await latestPostedWholeFoods(demo.financeService);
+  const getSafeToSpend = async () => {
+    const result = await demo.planningService.getSafeToSpend({});
     return {
       ...result,
       data: {
@@ -335,19 +403,18 @@ test("the transaction goal picker uses every active goal, not the paginated goal
       },
     };
   };
-  planningService.listFinanceGoals = async () => {
-    throw new Error(
-      "The transaction picker must not use the paginated goal list.",
-    );
-  };
-  const app = createApp({
-    config,
-    financeService: createDemoFinanceService(),
-    planningService,
+  const planningService = withOverrides(demo.planningService, {
+    getSafeToSpend,
+    async listFinanceGoals() {
+      throw new Error(
+        "The transaction picker must not use the paginated goal list.",
+      );
+    },
   });
+  const app = demoApp({ planningService });
 
   const response = await request(app)
-    .get("/transactions?transaction=txn_whole_foods")
+    .get(`/transactions?transaction=${purchase.id}`)
     .set("Host", "money.test")
     .expect(200);
 

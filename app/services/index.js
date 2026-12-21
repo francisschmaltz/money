@@ -6,7 +6,6 @@ export {
   PlanningService,
   createPlanningService,
 } from "./planningService.js";
-export { createDemoPlanningService } from "./demoPlanningService.js";
 export * from "./planningAnalytics.js";
 export {
   PlaidSyncService,

@@ -13,20 +13,90 @@ import {
   readScopeMiddleware,
   recordReadCacheTiming,
 } from "../app/db/readScope.js";
-import { buildDemoModel } from "../app/demo/webFixtures.js";
-import {
-  createDemoFinanceService,
-} from "../app/services/demoFinanceService.js";
-import {
-  createDemoPlanningService,
-} from "../app/services/demoPlanningService.js";
+import { DEMO_VIEWER, demoServices } from "./support/demo.js";
 
 const viewsRoot = path.resolve("app/views");
-const demo = buildDemoModel();
+// Read-only tests share one seeded runtime; tests that write get their own.
+const services = await demoServices(test);
 
-function locals(overrides = {}) {
+// The model the web router renders for `view`, from the real services.
+async function pageModel(view, query = {}, { financeService } = services) {
+  const model = await financeService.getPageData(view, {
+    query,
+    user: { id: DEMO_VIEWER.id },
+  });
+  return { viewer: DEMO_VIEWER, ...model };
+}
+
+async function latestPostedTransactionId(
+  merchant,
+  { financeService } = services,
+) {
+  const { data } = await financeService.listTransactions({
+    merchant,
+    status: "posted",
+    limit: 1,
+  });
+  assert.ok(data.transactions.length, `no posted ${merchant} transaction`);
+  return data.transactions[0].id;
+}
+
+function webApp(router) {
+  const app = express();
+  app.set("views", viewsRoot);
+  app.set("view engine", "ejs");
+  app.use(router);
+  return app;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Matches EJS's `<%= %>` escaping.
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&#34;")
+    .replaceAll("'", "&#39;");
+}
+
+function monthLabel(dateOnly, offset = 0, month = "long") {
+  const date = new Date(`${dateOnly.slice(0, 7)}-01T00:00:00.000Z`);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return new Intl.DateTimeFormat("en-US", {
+    month,
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+const pages = Object.fromEntries(
+  await Promise.all(
+    [
+      "dashboard",
+      "insights",
+      "transactions",
+      "recurring",
+      "portfolio",
+      "credit",
+      "accounts",
+      "settings",
+    ].map(async (view) => [view, await pageModel(view)]),
+  ),
+);
+pages["format-rules"] = pages.settings;
+const wholeFoodsPage = await pageModel("transactions", {
+  transaction: await latestPostedTransactionId("Whole Foods Market"),
+});
+const wholeFoods = wholeFoodsPage.selectedTransaction;
+
+function locals(view, overrides = {}) {
   return {
-    ...demo,
+    viewer: DEMO_VIEWER,
+    ...(pages[view] ?? {}),
     ...viewHelpers,
     activePath: "/",
     currentPath: "/",
@@ -39,7 +109,10 @@ function locals(overrides = {}) {
 }
 
 async function render(view, overrides = {}) {
-  return ejs.renderFile(path.join(viewsRoot, `${view}.ejs`), locals(overrides));
+  return ejs.renderFile(
+    path.join(viewsRoot, `${view}.ejs`),
+    locals(view, overrides),
+  );
 }
 
 test("all primary finance views render with shared navigation and local assets", async () => {
@@ -79,10 +152,10 @@ test("all primary finance views render with shared navigation and local assets",
 });
 
 test("Format Rules routes split automatic rules from spending categories", async () => {
-  const app = express();
-  app.set("views", viewsRoot);
-  app.set("view engine", "ejs");
-  app.use(createWebRouter({ demoMode: true }));
+  const app = webApp(createWebRouter({
+    financeService: services.financeService,
+    planningService: services.planningService,
+  }));
 
   const rules = await request(app).get("/format-rules").expect(200);
   assert.match(rules.text, /<h1>Format Rules<\/h1>/);
@@ -108,10 +181,10 @@ test("page cache timing is bounded and safe for Server-Timing", async () => {
   const app = express();
   app.set("views", viewsRoot);
   app.set("view engine", "ejs");
-  const planning = createDemoPlanningService();
+  const planning = services.planningService;
   app.use(readScopeMiddleware);
   app.use(createWebRouter({
-    demoMode: true,
+    financeService: services.financeService,
     planningService: {
       async getSafeToSpend(input) {
         recordReadCacheTiming({
@@ -125,18 +198,27 @@ test("page cache timing is bounded and safe for Server-Timing", async () => {
   }));
 
   const response = await request(app).get("/").expect(200);
+  const timings = response.headers["server-timing"].split(", ");
+  // The stubbed read is recorded first; the real cached reads follow it.
   assert.equal(
-    response.headers["server-timing"],
+    timings[0],
     'cache-planning-getsafetospend-x-private;dur=12.3;desc="memory"',
   );
+  assert.ok(timings.length <= 6);
+  for (const timing of timings) {
+    assert.match(
+      timing,
+      /^cache-[a-z0-9-]{1,48};dur=\d+(?:\.\d+)?;desc="(?:memory|redis|miss)"$/,
+    );
+  }
   assert.doesNotMatch(response.headers["server-timing"], /[\r\n]/);
 });
 
 test("Plaid OAuth callback renders a resumable authenticated return page", async () => {
-  const app = express();
-  app.set("views", viewsRoot);
-  app.set("view engine", "ejs");
-  app.use(createWebRouter({ demoMode: true }));
+  const app = webApp(createWebRouter({
+    financeService: services.financeService,
+    planningService: services.planningService,
+  }));
 
   const response = await request(app)
     .get("/plaid/oauth?oauth_state_id=plaid-state")
@@ -193,12 +275,25 @@ test("primary page headings omit redundant subtitles", async () => {
 
 test("dashboard defaults to cash and exposes four truthful balance views", async () => {
   const html = await render("dashboard");
+  const { insights } = pages.dashboard;
   assert.match(html, /data-chart="line"/);
   assert.match(html, /data-chart="spending"/);
-  assert.match(html, /Spend less on Dining/);
-  assert.match(html, /Review VTI concentration/);
-  assert.doesNotMatch(html, /Portfolio gained 1\.8% this month/);
-  assert.match(html, /Check whether you need both Apple subscriptions/);
+  for (const family of ["weekly", "investments", "subscriptions"]) {
+    const lead = insights[family].find((insight) => !insight.isDemoted);
+    assert.ok(lead, `${family} has an actionable insight`);
+    assert.ok(
+      html.includes(`<h3>${escapeHtml(lead.actionTitle)}</h3>`),
+      `dashboard leads ${family} with ${lead.actionTitle}`,
+    );
+  }
+  assert.match(html, /<h3>Review VTI concentration<\/h3>/);
+  const background = Object.values(pages.insights.insights)
+    .flat()
+    .filter((insight) => insight.bucket === "context");
+  assert.ok(background.length);
+  for (const insight of background) {
+    assert.ok(!html.includes(escapeHtml(insight.actionTitle)));
+  }
   assert.match(html, /data-dashboard-balance/);
   assert.match(
     html,
@@ -223,7 +318,7 @@ test("dashboard defaults to cash and exposes four truthful balance views", async
   assert.match(html, /data-balance-label>Cash balance</);
   assert.match(
     html,
-    /data-balance-value>\$108,307\.21<\/h2>/,
+    /data-balance-value>\$108,308\.17<\/h2>/,
   );
   assert.doesNotMatch(html, /class="wealth-ladder/);
   assert.match(
@@ -263,10 +358,10 @@ test("dashboard defaults to cash and exposes four truthful balance views", async
       ]),
     ),
     {
-      cash: 10_830_721,
-      short_term: 10_549_258,
-      retirement: 6_024_608,
-      net_worth: 18_427_000,
+      cash: 10_830_817,
+      short_term: 10_549_354,
+      retirement: 5_709_506,
+      net_worth: 18_111_993,
     },
   );
   for (const metric of Object.values(metricPayload)) {
@@ -293,9 +388,14 @@ test("dashboard places insights before spending", async () => {
 
 test("dashboard insight actions are obvious to admins and absent for members", async () => {
   const adminHtml = await render("dashboard");
+  const lead = pages.dashboard.insights.weekly.find(
+    (insight) => !insight.isDemoted,
+  );
   assert.match(
     adminHtml,
-    /aria-label="Actions for Spend less on Dining"[^>]*>\s*Actions/,
+    new RegExp(
+      `aria-label="Actions for ${escapeRegExp(escapeHtml(lead.actionTitle))}"[^>]*>\\s*Actions`,
+    ),
   );
   assert.match(adminHtml, /data-insight-action="archive"/);
   assert.doesNotMatch(adminHtml, /data-bulk-insight-card/);
@@ -337,14 +437,20 @@ test("dashboard hides insight promotion only when insights are manually paused",
 });
 
 test("transactions puts detailed spending analysis before the ledger", async () => {
+  const query = { period: "30" };
+  const model = await pageModel("transactions", query);
+  const details = model.spendingDetails;
+  // Seeded activity carries dates only; give one row a full timestamp so
+  // both date renderings are covered.
+  const [timed, ...rest] = model.transactions;
+  const dateTime = `${timed.dateIso}T20:34:00.000Z`;
+  const dated = rest.find((transaction) => !transaction.dateTime);
   const html = await render("transactions", {
+    ...model,
+    transactions: [{ ...timed, dateTime }, ...rest],
     pageTitle: "Transactions",
     activePath: "/transactions",
-    query: {
-      period: "30",
-      q: "coffee",
-      account: "account_checking",
-    },
+    query,
   });
   const spendingPosition = html.indexOf(
     'aria-labelledby="transaction-spending-heading"',
@@ -355,61 +461,105 @@ test("transactions puts detailed spending analysis before the ledger", async () 
   assert.notEqual(ledgerPosition, -1);
   assert.ok(spendingPosition < ledgerPosition);
   assert.match(html, /<h2 id="transaction-spending-heading">Spending detail<\/h2>/);
-  assert.match(html, /\$4,126\.84/);
-  assert.match(html, /\$4,605\.00/);
-  assert.match(html, /10\.4% less than the prior period/);
+  assert.ok(details.transactionCount > 0);
   assert.match(
     html,
-    />38<small>Posted spending and refunds; pending and excluded activity is omitted<\/small><\/dd>/,
+    new RegExp(
+      `<div class="card-total">\\s*<strong>${escapeRegExp(formatMoney(details.total))}</strong>\\s*<span class="trend [^"]*">\\s*${escapeRegExp(details.trendLabel)}\\s*</span>`,
+    ),
   );
-  assert.match(html, /\$108\.60/);
+  assert.match(
+    details.trendLabel,
+    /^(?:\d+\.\d% (?:more|less) than the prior period|No change from the prior period)$/,
+  );
+  assert.match(
+    html,
+    new RegExp(
+      `<dt>Prior period</dt>\\s*<dd>${escapeRegExp(formatMoney(details.previousTotal))}<small>`,
+    ),
+  );
+  assert.match(
+    html,
+    new RegExp(
+      `>${details.transactionCount}<small>Posted spending and refunds; pending and excluded activity is omitted</small></dd>`,
+    ),
+  );
+  assert.match(
+    html,
+    new RegExp(
+      `<dd>${escapeRegExp(formatMoney(details.averageTransaction))}<small>Across included spending and refunds</small>`,
+    ),
+  );
   assert.match(html, /data-chart="spending"/);
   assert.match(html, /data-chart="line"/);
-  assert.match(html, /Daily spending for Jul 1, 2026–Jul 26, 2026/);
-  assert.match(html, /35% · 2 transactions/);
+  assert.match(
+    details.periodLabel,
+    /^[A-Z][a-z]{2} \d{1,2}, \d{4}–[A-Z][a-z]{2} \d{1,2}, \d{4}$/,
+  );
+  assert.ok(
+    html.includes(`aria-label="Daily spending for ${details.periodLabel}"`),
+  );
+  const [topCategory] = details.categories;
+  assert.match(
+    html,
+    new RegExp(
+      `<strong>${escapeRegExp(escapeHtml(topCategory.label))}</strong>\\s*<small>${escapeRegExp(topCategory.percent)}% · ${topCategory.count} transactions</small>`,
+    ),
+  );
   assert.doesNotMatch(html, /Show matching transactions/);
   assert.doesNotMatch(html, /Remaining groups combined/);
   assert.doesNotMatch(html, />Clear<\/a>/);
   assert.match(html, />Posted spending</);
   assert.match(html, /<h3 data-spending-segment-heading>All categories<\/h3>/);
   assert.doesNotMatch(html, /<h3>Top categories<\/h3>/);
-  assert.match(html, /Fees &amp; Interest/);
+  assert.match(html, />Fees &amp; Interest</);
   assert.equal(
     (html.match(/data-spending-segment-item/g) ?? []).length,
-    demo.spendingDetails.categories.length,
+    details.categories.length,
   );
   assert.match(
     html,
-    /datetime="2026-07-25T20:34:00\.000Z"\s+data-local-date-time="2026-07-25T20:34:00\.000Z"\s+data-local-date-time-style="transaction"/,
+    new RegExp(
+      `datetime="${escapeRegExp(dateTime)}"\\s+data-local-date-time="${escapeRegExp(dateTime)}"\\s+data-local-date-time-style="transaction"`,
+    ),
   );
   assert.match(
     html,
-    /datetime="2026-07-24"\s*>\s*Jul 24, 2026<\/time>/,
+    new RegExp(
+      `datetime="${dated.dateIso}"\\s*>\\s*${escapeRegExp(dated.date)}</time>`,
+    ),
   );
-  const feeFilteredHtml = await render("transactions", {
-    pageTitle: "Transactions",
-    activePath: "/transactions",
-    query: { category: "Fees & Interest" },
-    transactions: demo.transactions.filter(
+  assert.match(dated.date, /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+
+  const feeQuery = { category: "Fees & Interest", period: "90" };
+  const fees = await pageModel("transactions", feeQuery);
+  assert.ok(fees.transactions.length > 0);
+  assert.ok(
+    fees.transactions.every(
       (transaction) => transaction.category === "Fees & Interest",
     ),
+  );
+  const feeFilteredHtml = await render("transactions", {
+    ...fees,
+    pageTitle: "Transactions",
+    activePath: "/transactions",
+    query: feeQuery,
   });
-  assert.match(feeFilteredHtml, /Seacomm Overdraft Fee/);
-  assert.match(feeFilteredHtml, /Personal Loan Interest/);
+  assert.match(feeFilteredHtml, /<strong>Interest charge<\/strong>/);
+  assert.doesNotMatch(feeFilteredHtml, /<strong>Whole Foods Market<\/strong>/);
 });
 
 test("transactions exposes every timeline and preserves sorting in links", async () => {
+  const query = { period: "365", sort: "merchant" };
+  const model = await pageModel("transactions", query);
+  const nextCursor = model.transactionPageInfo.next_cursor;
+  assert.equal(model.transactionPageInfo.has_more, true);
+  assert.ok(nextCursor);
   const html = await render("transactions", {
+    ...model,
     pageTitle: "Transactions",
     activePath: "/transactions",
-    query: {
-      period: "365",
-      sort: "merchant",
-    },
-    transactionPageInfo: {
-      has_more: true,
-      next_cursor: "next-page",
-    },
+    query,
   });
 
   for (const label of [
@@ -431,22 +581,23 @@ test("transactions exposes every timeline and preserves sorting in links", async
     /<option value="merchant" selected>Merchant \(A–Z\)<\/option>/,
   );
   assert.doesNotMatch(html, /Show matching transactions/);
-  assert.match(
-    html,
-    /href="\/transactions\?period=365&amp;sort=merchant&amp;transaction=txn_whole_foods"/,
+  assert.ok(
+    html.includes(
+      `href="/transactions?period=365&amp;sort=merchant&amp;transaction=${model.transactions[0].id}"`,
+    ),
   );
-  assert.match(
-    html,
-    /href="\/transactions\?period=365&amp;sort=merchant&amp;cursor=next-page"/,
+  assert.ok(
+    html.includes(
+      `href="/transactions?period=365&amp;sort=merchant&amp;cursor=${encodeURIComponent(nextCursor)}"`,
+    ),
   );
 
+  const garbage = { period: "garbage", sort: "garbage" };
   const normalized = await render("transactions", {
+    ...(await pageModel("transactions", garbage)),
     pageTitle: "Transactions",
     activePath: "/transactions",
-    query: {
-      period: "garbage",
-      sort: "garbage",
-    },
+    query: garbage,
   });
   assert.match(
     normalized,
@@ -492,7 +643,7 @@ test("transaction ledger supports selecting rows and choosing bulk overrides", a
   const memberHtml = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
-    viewer: { ...demo.viewer, is_admin: false },
+    viewer: { ...DEMO_VIEWER, is_admin: false },
   });
   assert.doesNotMatch(memberHtml, /data-bulk-select-start/);
   assert.doesNotMatch(memberHtml, /data-bulk-edit-dialog/);
@@ -502,12 +653,13 @@ test("selected transactions expose notes and one-time organization", async () =>
   const html = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
-    selectedTransaction: demo.transactions[0],
+    selectedTransaction: wholeFoods,
   });
 
-  assert.match(
-    html,
-    /href="\/format-rules\?transaction=txn_whole_foods#transaction-cleanup"/,
+  assert.ok(
+    html.includes(
+      `href="/format-rules?transaction=${wholeFoods.id}#transaction-cleanup"`,
+    ),
   );
   assert.match(html, /Edit similar transactions or create a rule/);
   assert.match(html, /data-transaction-note-form/);
@@ -517,9 +669,10 @@ test("selected transactions expose notes and one-time organization", async () =>
   assert.match(html, /data-transaction-organize-form/);
   assert.match(html, /data-transaction-organize-category/);
   assert.match(html, /data-transaction-recurring-form/);
-  assert.match(
-    html,
-    /data-endpoint="\/api\/v1\/transactions\/txn_whole_foods\/recurring-pattern"/,
+  assert.ok(
+    html.includes(
+      `data-endpoint="/api/v1/transactions/${wholeFoods.id}/recurring-pattern"`,
+    ),
   );
   assert.match(
     html,
@@ -530,14 +683,20 @@ test("selected transactions expose notes and one-time organization", async () =>
   assert.match(html, /<option value="monthly"/);
   assert.match(html, /name="budget_month_offset"/);
   assert.match(html, /Apply to Plan month/);
-  assert.match(html, /June 2026 · Previous month/);
-  assert.match(html, /July 2026 · Posted month/);
-  assert.match(html, /August 2026 · Next month/);
+  assert.ok(
+    html.includes(`${monthLabel(wholeFoods.dateIso, -1)} · Previous month`),
+  );
+  assert.ok(
+    html.includes(`${monthLabel(wholeFoods.dateIso)} · Posted month`),
+  );
+  assert.ok(
+    html.includes(`${monthLabel(wholeFoods.dateIso, 1)} · Next month`),
+  );
   assert.match(
     html,
     /Only Plan actuals move\. The posted date and every other report stay unchanged\./,
   );
-  assert.match(html, /data-transaction-id="txn_whole_foods"/);
+  assert.ok(html.includes(`data-transaction-id="${wholeFoods.id}"`));
   assert.match(html, /Save category/);
   assert.match(html, /Save note/);
   assert.match(html, /Save changes/);
@@ -550,8 +709,8 @@ test("selected transactions expose notes and one-time organization", async () =>
     /<dialog[\s\S]*data-detail-query-key="transaction"/,
   );
   assert.match(html, /data-detail-auto-open/);
-  assert.match(html, /<dt>Original merchant<\/dt><dd>WHOLE FOODS MKT #1024<\/dd>/);
-  assert.match(html, /<dt>Statement description<\/dt><dd>WHOLE FOODS MKT #1024<\/dd>/);
+  assert.match(html, /<dt>Original merchant<\/dt><dd>Whole Foods Market<\/dd>/);
+  assert.match(html, /<dt>Statement description<\/dt><dd>WHOLE FOODS MARKET<\/dd>/);
   assert.match(html, /<h3 id="transaction-provider-heading">Provider details<\/h3>/);
   assert.match(html, /data-detail-dialog-close aria-label="Close transaction details"/);
   assert.match(html, /data-detail-dialog-link/);
@@ -581,42 +740,49 @@ test("selected transactions expose notes and one-time organization", async () =>
   const memberHtml = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
-    selectedTransaction: demo.transactions[0],
-    viewer: { ...demo.viewer, is_admin: false },
+    selectedTransaction: wholeFoods,
+    viewer: { ...DEMO_VIEWER, is_admin: false },
   });
   assert.doesNotMatch(memberHtml, /data-transaction-recurring-form/);
 });
 
 test("transactions visibly mark a manually overridden Plan month", async () => {
+  const previousMonth = new Date(
+    `${wholeFoods.dateIso.slice(0, 7)}-01T00:00:00.000Z`,
+  );
+  previousMonth.setUTCMonth(previousMonth.getUTCMonth() - 1);
+  const planMonth = previousMonth.toISOString().slice(0, 10);
   const overridden = {
-    ...demo.transactions[0],
-    budgetMonthOn: "2026-06-01",
-    effectiveBudgetMonthOn: "2026-06-01",
+    ...wholeFoods,
+    budgetMonthOn: planMonth,
+    effectiveBudgetMonthOn: planMonth,
   };
   const html = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
     transactions: [
       overridden,
-      ...demo.transactions.slice(1),
+      ...pages.transactions.transactions.filter(
+        (transaction) => transaction.id !== wholeFoods.id,
+      ),
     ],
     selectedTransaction: overridden,
   });
 
-  assert.match(
-    html,
-    /transaction-row__plan-month">Plan: Jun 2026/,
+  assert.ok(
+    html.includes(
+      `transaction-row__plan-month">Plan: ${monthLabel(planMonth, 0, "short")}`,
+    ),
   );
-  assert.match(
-    html,
-    /Name, tags, spending · June 2026/,
+  assert.ok(
+    html.includes(`Name, tags, spending · ${monthLabel(planMonth)}`),
   );
   assert.doesNotMatch(html, /<dt>Plan month<\/dt>/);
 });
 
 test("selected transaction location renders a compact MapKit handoff", async () => {
   const selectedTransaction = {
-    ...demo.transactions[0],
+    ...wholeFoods,
     location: {
       address: "123 Main Street",
       city: "Oakland",
@@ -648,7 +814,7 @@ test("selected transaction location renders a compact MapKit handoff", async () 
   const noLocationHtml = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
-    selectedTransaction: { ...demo.transactions[0], location: null },
+    selectedTransaction: { ...wholeFoods, location: null },
   });
   assert.doesNotMatch(noLocationHtml, /data-transaction-location/);
 });
@@ -658,7 +824,7 @@ test("manual recurring patterns render editable type, cadence, and removal", asy
     pageTitle: "Transactions",
     activePath: "/transactions",
     selectedTransaction: {
-      ...demo.transactions[0],
+      ...wholeFoods,
       recurringPattern: {
         eligible: true,
         manual: true,
@@ -688,7 +854,7 @@ test("transaction split editing preserves custom categories and hides unsupporte
   const customHtml = await render("transactions", {
     pageTitle: "Transactions",
     activePath: "/transactions",
-    selectedTransaction: demo.transactions[0],
+    selectedTransaction: wholeFoods,
     selectedTransactionSplits: [
       { category: customCategory, amount_minor: -5_000 },
       { category: "Groceries", amount_minor: -8_842 },
@@ -705,7 +871,7 @@ test("transaction split editing preserves custom categories and hides unsupporte
     pageTitle: "Transactions",
     activePath: "/transactions",
     selectedTransaction: {
-      ...demo.transactions[0],
+      ...wholeFoods,
       amount: { amount_minor: -13_842, currency: "CAD" },
     },
   });
@@ -737,16 +903,12 @@ test("category-filtered transaction HTTP keeps the split projection in rows and 
     splitCategoryLineCount: 2,
     icon: "ph-fork-knife",
   };
-  const app = express();
-  app.set("views", viewsRoot);
-  app.set("view engine", "ejs");
-  app.use(
+  const app = webApp(
     createWebRouter({
-      demoMode: false,
       financeService: {
         async getPageData() {
           return {
-            ...demo,
+            ...pages.transactions,
             freshness: "Fresh",
             transactions: [projected],
             transactionPageInfo: {
@@ -799,12 +961,12 @@ test("accounts show inventory with local rename and disclosed Settings controls"
   const html = await render("accounts", {
     pageTitle: "Accounts",
     activePath: "/accounts",
-    query: { account: "account_checking", asset: "asset_001" },
+    query: { account: "account_demo_checking", asset: "asset_demo_vehicle" },
   });
   assert.match(html, /Cash balance/);
-  assert.match(html, /\$108,307\.21/);
+  assert.match(html, /\$108,308\.17/);
   assert.match(html, /Short-term worth/);
-  assert.match(html, /\$105,492\.58/);
+  assert.match(html, /\$105,493\.54/);
   assert.match(
     html,
     /Cash and brokerage balance − credit-card debt/,
@@ -813,75 +975,76 @@ test("accounts show inventory with local rename and disclosed Settings controls"
   assert.match(html, /Retirement investments/);
   assert.match(html, /Manually tracked assets/);
   assert.match(html, /2024 vehicle/);
-  assert.match(html, /\$34,714\.61/);
-  assert.match(html, /id="account-account_checking"/);
+  assert.match(html, /\$34,714\.60/);
+  assert.match(html, /id="account-account_demo_checking"/);
   assert.match(
     html,
     /<details class="account-row__actions" name="account-actions" data-account-actions>/,
   );
   assert.match(
     html,
-    /data-account-actions-trigger="account_checking"[\s\S]*?aria-label="Actions for Everyday checking"/,
+    /data-account-actions-trigger="account_demo_checking"[\s\S]*?aria-label="Actions for Everyday checking"/,
   );
   assert.match(html, /ph-dots-three-vertical/);
-  assert.match(html, /data-account-alias-edit="account_checking"/);
-  assert.match(html, /data-account-display-name="account_checking"/);
+  assert.match(html, /data-account-alias-edit="account_demo_checking"/);
+  assert.match(html, /data-account-display-name="account_demo_checking"/);
   assert.match(html, /data-account-alias-dialog/);
   assert.match(html, /Plaid’s original name stays untouched/);
-  assert.match(html, /href="\/settings#account-account_checking"/);
+  assert.match(html, /href="\/settings#account-account_demo_checking"/);
   assert.match(
     html,
-    /href="\/settings\?asset=asset_001#asset-asset_001"/,
+    /href="\/settings\?asset=asset_demo_vehicle#asset-asset_demo_vehicle"/,
   );
   assert.doesNotMatch(html, /\/accounts\?account=/);
   assert.doesNotMatch(html, /Selected account/);
   assert.doesNotMatch(html, /Close account details/);
 });
 
-test("demo account state survives an accounts page-model refresh", async () => {
-  const financeService = createDemoFinanceService();
+test("account balance-group changes survive an accounts page-model refresh", async (t) => {
+  const { financeService, planningService } = await demoServices(t);
+  const app = webApp(createWebRouter({ financeService, planningService }));
+  const before = await request(app).get("/accounts").expect(200);
+  assert.match(before.text, /\$108,308\.17/);
+
   await financeService.updateAccountBalanceGroup({
-    account_id: "account_brokerage",
+    account_id: "account_demo_brokerage",
     balance_group: "retirement",
   });
-  const app = express();
-  app.set("views", viewsRoot);
-  app.set("view engine", "ejs");
-  app.use(
-    createWebRouter({
-      demoMode: true,
-      financeService,
-    }),
-  );
 
   const response = await request(app).get("/accounts").expect(200);
   const brokerageRow = response.text.match(
-    /id="account-account_brokerage"[\s\S]*?<\/div>\s*<\/section>/,
+    /id="account-account_demo_brokerage"[\s\S]*?<\/div>\s*<\/section>/,
   )?.[0];
 
   assert.ok(brokerageRow);
   assert.match(brokerageRow, /Retirement/);
   assert.match(response.text, /\$44,877\.80/);
-  assert.doesNotMatch(response.text, /\$108,307\.21/);
+  assert.doesNotMatch(response.text, /\$108,308\.17/);
 });
 
 test("accounts show relative sync times with the exact instant in markup", async () => {
-  const syncedAt = "2026-07-28T01:08:58.000Z";
+  const [account] = pages.accounts.accounts;
+  assert.equal(account.syncLabel, "Synced");
   const html = await render("accounts", {
     pageTitle: "Accounts",
     activePath: "/accounts",
-    accounts: [
-      {
-        ...demo.accounts[0],
-        institution: "Chase",
-        syncedAt,
-        freshness: "Synced 2 hours ago",
-      },
-    ],
   });
   assert.match(
     html,
-    new RegExp(`<time datetime="${syncedAt}">Synced 2 hours ago</time>`),
+    new RegExp(
+      `<time datetime="${escapeRegExp(account.syncedAt)}">Synced (?:just now|\\d+ minutes? ago)</time>`,
+    ),
+  );
+
+  // The label is drawn at render time, so a cached model never goes stale.
+  const syncedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+  const staleHtml = await render("accounts", {
+    pageTitle: "Accounts",
+    activePath: "/accounts",
+    accounts: [{ ...account, institution: "Chase", syncedAt }],
+  });
+  assert.ok(
+    staleHtml.includes(`<time datetime="${syncedAt}">Synced 2 hours ago</time>`),
   );
 
   const partialHtml = await render("accounts", {
@@ -889,11 +1052,11 @@ test("accounts show relative sync times with the exact instant in markup", async
     activePath: "/accounts",
     accounts: [
       {
-        ...demo.accounts[0],
+        ...account,
         institution: "Fidelity",
         syncedAt,
         syncStatus: "partial",
-        freshness: "Partial sync 2 hours ago",
+        syncLabel: "Partial sync",
       },
     ],
   });
@@ -913,18 +1076,20 @@ test("backend account controls stay admin-only while local aliases stay availabl
   });
   assert.match(html, /href="\/accounts" aria-current="page"/);
   assert.match(html, /account-row--readonly/);
-  assert.match(html, /data-account-actions-trigger="account_checking"/);
-  assert.match(html, /data-account-alias-edit="account_checking"/);
+  assert.match(html, /data-account-actions-trigger="account_demo_checking"/);
+  assert.match(html, /data-account-alias-edit="account_demo_checking"/);
   assert.doesNotMatch(html, /href="\/settings#account-/);
   assert.doesNotMatch(html, /Connect account/);
   assert.doesNotMatch(html, /Manage manual assets/);
 });
 
 test("portfolio exposes all, trading, and retirement views while preserving period", async () => {
+  const retirement = { period: "1y", scope: "retirement" };
   const html = await render("portfolio", {
+    ...(await pageModel("portfolio", retirement)),
     pageTitle: "Portfolio",
     activePath: "/portfolio",
-    query: { period: "1y", scope: "retirement" },
+    query: retirement,
   });
   assert.match(html, /aria-label="Investment account scope"/);
   assert.match(html, />All<\/a>/);
@@ -943,10 +1108,14 @@ test("portfolio exposes all, trading, and retirement views while preserving peri
     /<span>Selected period<\/span>/,
   );
 
+  const taxable = { period: "1m", scope: "taxable" };
+  const legacyModel = await pageModel("portfolio", taxable);
+  assert.equal(legacyModel.portfolioData.scope, "trading");
   const legacy = await render("portfolio", {
+    ...legacyModel,
     pageTitle: "Portfolio",
     activePath: "/portfolio",
-    query: { period: "1m", scope: "taxable" },
+    query: taxable,
   });
   assert.match(
     legacy,
@@ -955,12 +1124,14 @@ test("portfolio exposes all, trading, and retirement views while preserving peri
 });
 
 test("selected holdings open a detail dialog with position facts", async () => {
-  const selectedHolding = demo.holdings[0];
+  const query = { period: "1m", scope: "all", holding: "VTI" };
+  const model = await pageModel("portfolio", query);
+  assert.equal(model.selectedHolding.symbol, "VTI");
   const html = await render("portfolio", {
+    ...model,
     pageTitle: "Portfolio",
     activePath: "/portfolio",
-    query: { period: "1m", scope: "all", holding: selectedHolding.symbol },
-    selectedHolding,
+    query,
   });
 
   assert.match(
@@ -969,9 +1140,9 @@ test("selected holdings open a detail dialog with position facts", async () => {
   );
   assert.match(html, /data-detail-auto-open/);
   assert.match(html, /<dt>Account<\/dt><dd>Brokerage<\/dd>/);
-  assert.match(html, /<dt>Shares<\/dt><dd>14\.82<\/dd>/);
+  assert.match(html, /<dt>Shares<\/dt><dd>148\.2<\/dd>/);
   assert.match(html, /<dt>Cost basis<\/dt><dd>\$30,504\.00<\/dd>/);
-  assert.match(html, /<dt>Holding ID<\/dt><dd><code>holding_vti<\/code>/);
+  assert.match(html, /<dt>Holding ID<\/dt><dd><code>holding_demo_vti<\/code>/);
   assert.match(
     html,
     /data-detail-dialog-link\s+aria-current="true"/,
@@ -1061,10 +1232,10 @@ test("settings exposes account grouping and manual asset CRUD controls", async (
   const html = await render("settings", {
     pageTitle: "Settings",
     activePath: "/settings",
-    query: { asset: "asset_001" },
+    query: { asset: "asset_demo_vehicle" },
   });
   assert.match(html, /data-account-group-form/);
-  assert.match(html, /id="account-account_checking"/);
+  assert.match(html, /id="account-account_demo_checking"/);
   assert.match(html, /value="taxable_investment"/);
   assert.match(
     html,
@@ -1078,10 +1249,10 @@ test("settings exposes account grouping and manual asset CRUD controls", async (
   );
   assert.match(
     html,
-    /id="asset-asset_001"[\s\S]*?data-manual-asset-item="asset_001"[\s\S]*?open/,
+    /id="asset-asset_demo_vehicle"[\s\S]*?data-manual-asset-item="asset_demo_vehicle"[\s\S]*?open/,
   );
-  assert.match(html, /data-manual-asset-archive="asset_001"/);
-  assert.match(html, /value="34714\.61"/);
+  assert.match(html, /data-manual-asset-archive="asset_demo_vehicle"/);
+  assert.match(html, /value="34714\.60"/);
   assert.match(html, />Home \/ real estate</);
   assert.doesNotMatch(html, /href="#transaction-cleanup"/);
   assert.doesNotMatch(html, /data-transaction-cleanup/);
@@ -1502,17 +1673,19 @@ test("Format Rules exposes exact and contains automatic cleanup rules", async ()
   );
 });
 
-test("demo transaction pages follow cleanup-rule create, disable, and delete", async () => {
-  const financeService = createDemoFinanceService();
-  const app = express();
-  app.set("views", viewsRoot);
-  app.set("view engine", "ejs");
-  app.use(
-    createWebRouter({
-      demoMode: true,
-      financeService,
-    }),
+test("transaction pages follow cleanup-rule create, disable, and delete", async (t) => {
+  const runtime = await demoServices(t);
+  const { financeService, planningService } = runtime;
+  const app = webApp(createWebRouter({ financeService, planningService }));
+  const appleId = await latestPostedTransactionId("Apple Services", runtime);
+  const before = await request(app)
+    .get(`/transactions?transaction=${appleId}`)
+    .expect(200);
+  assert.match(
+    before.text,
+    /id="selected-transaction-heading">Apple Services</,
   );
+  assert.match(before.text, /Subscriptions · Sapphire Preferred/);
 
   const created = await financeService.createTransactionCleanupRule({
     matcher: {
@@ -1529,7 +1702,7 @@ test("demo transaction pages follow cleanup-rule create, disable, and delete", a
   const rule = created.rule;
 
   let rendered = await request(app)
-    .get("/transactions?transaction=txn_apple_services")
+    .get(`/transactions?transaction=${appleId}`)
     .expect(200);
   assert.match(
     rendered.text,
@@ -1538,7 +1711,7 @@ test("demo transaction pages follow cleanup-rule create, disable, and delete", a
   assert.match(rendered.text, /Shopping · Sapphire Preferred/);
 
   rendered = await request(app)
-    .get("/format-rules?transaction=txn_apple_services")
+    .get(`/format-rules?transaction=${appleId}`)
     .expect(200);
   assert.match(
     rendered.text,
@@ -1556,7 +1729,7 @@ test("demo transaction pages follow cleanup-rule create, disable, and delete", a
     enabled: false,
   });
   rendered = await request(app)
-    .get("/transactions?transaction=txn_apple_services")
+    .get(`/transactions?transaction=${appleId}`)
     .expect(200);
   assert.match(
     rendered.text,
@@ -1577,7 +1750,7 @@ test("demo transaction pages follow cleanup-rule create, disable, and delete", a
     enabled: true,
   });
   rendered = await request(app)
-    .get("/transactions?transaction=txn_apple_services")
+    .get(`/transactions?transaction=${appleId}`)
     .expect(200);
   assert.match(
     rendered.text,
@@ -1588,7 +1761,7 @@ test("demo transaction pages follow cleanup-rule create, disable, and delete", a
     rule_id: rule.id,
   });
   rendered = await request(app)
-    .get("/transactions?transaction=txn_apple_services")
+    .get(`/transactions?transaction=${appleId}`)
     .expect(200);
   assert.match(
     rendered.text,
@@ -1613,6 +1786,11 @@ test("active insights lead with actions and keep lifecycle controls compact", as
     activePath: "/insights",
     insightView: "active",
   });
+  const allInsights = Object.values(pages.insights.insights).flat();
+  const spendLess = allInsights.find(
+    (insight) => insight.bucket === "spend_less",
+  );
+  assert.ok(spendLess);
   assert.equal((html.match(/class="insight-summary card"/g) ?? []).length, 1);
   assert.match(html, /aria-label="Insight status"/);
   assert.match(html, /href="\/insights" aria-current="page"/);
@@ -1622,7 +1800,9 @@ test("active insights lead with actions and keep lifecycle controls compact", as
   assert.match(html, /data-insight-selection-bar[\s\S]*?hidden/);
   assert.match(html, /data-bulk-insight-card/);
   assert.match(html, /class="insight-select-control" hidden/);
-  assert.match(html, />Select Spend less on Dining</);
+  assert.ok(
+    html.includes(`>Select ${escapeHtml(spendLess.actionTitle)}<`),
+  );
   assert.match(html, /data-insight-select-all/);
   assert.match(html, /data-insight-bulk-action/);
   assert.match(html, /<option value="archive">Archive<\/option>/);
@@ -1633,27 +1813,55 @@ test("active insights lead with actions and keep lifecycle controls compact", as
   );
   assert.match(html, /data-insight-bulk-reason/);
   assert.doesNotMatch(html, /<option value="restore">Restore<\/option>/);
-  assert.match(html, /id="review-now"/);
-  assert.match(html, /id="spend-less"/);
-  assert.match(html, /id="change-a-habit"/);
-  assert.match(html, /id="investment-risk"/);
-  assert.match(html, />Review now</);
-  assert.match(html, />Spend less</);
-  assert.match(html, />Change a habit</);
-  assert.match(html, />Investment risk</);
-  assert.match(html, /<h3>Spend less on Dining<\/h3>[\s\S]*?Jul 19–25 vs Jul 12–18[\s\S]*?You spent \$126 more/);
+  const groups = [
+    ["review_now", "review-now", "Review now"],
+    ["spend_less", "spend-less", "Spend less"],
+    ["change_habit", "change-a-habit", "Change a habit"],
+    ["investment_risk", "investment-risk", "Investment risk"],
+  ];
+  for (const [bucket, id, title] of groups) {
+    const shown = allInsights.some((insight) => insight.bucket === bucket);
+    assert.equal(html.includes(`id="${id}"`), shown, `${id} section`);
+    assert.equal(
+      html.includes(`<h2 id="${id}-heading">${title}</h2>`),
+      shown,
+      `${title} heading`,
+    );
+  }
+  for (const id of ["review-now", "spend-less", "investment-risk"]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(
+    html,
+    new RegExp(
+      `<h3>${escapeRegExp(escapeHtml(spendLess.actionTitle))}</h3>\\s*<p class="insight-timeframe">${escapeRegExp(spendLess.timeframe)}</p>\\s*<p class="insight-card__detail">${escapeRegExp(escapeHtml(spendLess.detail))}</p>`,
+    ),
+  );
   assert.match(html, /class="button button--secondary insight-card__solve"/);
   assert.match(
     html,
-    /aria-label="Actions for Spend less on Dining"[^>]*>\s*Actions/,
+    new RegExp(
+      `aria-label="Actions for ${escapeRegExp(escapeHtml(spendLess.actionTitle))}"[^>]*>\\s*Actions`,
+    ),
   );
   assert.match(html, /data-insight-action="archive"/);
   assert.match(html, /data-insight-action="ignore"/);
   assert.match(html, /data-insight-action="report_incorrect"/);
   assert.match(html, /data-reason-code="not_subscription"/);
   assert.match(html, /data-insight-action="delete"/);
-  assert.match(html, /<details class="insight-context">/);
-  assert.match(html, /Portfolio gained 1\.8% this month/);
+  const background = allInsights.filter(
+    (insight) => insight.bucket === "context",
+  );
+  assert.ok(background.length);
+  const contextStart = html.indexOf('<details class="insight-context">');
+  assert.notEqual(contextStart, -1);
+  for (const insight of background) {
+    assert.ok(
+      html.indexOf(`<h3>${escapeHtml(insight.actionTitle)}</h3>`) >
+        contextStart,
+      `${insight.actionTitle} sits in background context`,
+    );
+  }
   assert.doesNotMatch(
     html,
     /class="insight-card__topline"|class="tag">Spend less/,
@@ -1663,7 +1871,7 @@ test("active insights lead with actions and keep lifecycle controls compact", as
     pageTitle: "Insights",
     activePath: "/insights",
     insightView: "active",
-    viewer: { ...demo.viewer, is_admin: false },
+    viewer: { ...DEMO_VIEWER, is_admin: false },
   });
   assert.doesNotMatch(memberHtml, /data-insight-bulk-start/);
   assert.doesNotMatch(memberHtml, /data-insight-selection-bar/);
@@ -1686,13 +1894,39 @@ test("stale insight data warns without claiming generation is paused", async () 
   assert.doesNotMatch(html, /Insights are paused/);
 });
 
-test("insight archive exposes restore, incorrect, and confirmed delete actions", async () => {
+test("insight archive exposes restore, incorrect, and confirmed delete actions", async (t) => {
+  const runtime = await demoServices(t);
+  const { insights } = await pageModel("insights", {}, runtime);
+  const actor = { id: DEMO_VIEWER.id, isAdmin: true };
+  const archived = insights.investments.find((insight) => !insight.isDemoted);
+  const incorrect = insights.subscriptions.find(
+    (insight) => !insight.isDemoted,
+  );
+  await runtime.financeService.actOnFinding(
+    { finding_id: archived.id, action: "archive" },
+    actor,
+  );
+  await runtime.financeService.actOnFinding(
+    {
+      finding_id: incorrect.id,
+      action: "report_incorrect",
+      reason_code: "wrong_data",
+    },
+    actor,
+  );
+  const archive = await pageModel("insights", { view: "archive" }, runtime);
+  assert.equal(archive.insightView, "archive");
+  assert.deepEqual(
+    Object.values(archive.insights)
+      .flat()
+      .map((insight) => insight.id)
+      .sort(),
+    [archived.id, incorrect.id].sort(),
+  );
   const html = await render("insights", {
+    ...archive,
     pageTitle: "Insights",
     activePath: "/insights",
-    insights: demo.archivedInsights,
-    insightView: "archive",
-    insightData: { view: "archive" },
   });
 
   assert.match(html, /href="\/insights\?view=archive" aria-current="page"/);
@@ -1709,15 +1943,15 @@ test("insight archive exposes restore, incorrect, and confirmed delete actions",
   assert.match(html, /Delete this insight permanently\?/);
   assert.match(html, />Archived</);
   assert.match(html, />Incorrect</);
+  assert.ok(html.includes(`<h3>${escapeHtml(archived.actionTitle)}</h3>`));
+  assert.ok(html.includes(`<h3>${escapeHtml(incorrect.actionTitle)}</h3>`));
   assert.doesNotMatch(html, /id="review-now"/);
 
   const memberHtml = await render("insights", {
+    ...archive,
     pageTitle: "Insights",
     activePath: "/insights",
-    insights: demo.archivedInsights,
-    insightView: "archive",
-    insightData: { view: "archive" },
-    viewer: { ...demo.viewer, is_admin: false },
+    viewer: { ...DEMO_VIEWER, is_admin: false },
   });
   assert.doesNotMatch(memberHtml, /data-insight-bulk-start/);
   assert.doesNotMatch(memberHtml, /data-bulk-insight-card/);
@@ -1728,10 +1962,25 @@ test("recurring view includes functional monthly and annual values", async () =>
     pageTitle: "Recurring",
     activePath: "/recurring",
   });
+  const { subscriptions, overview } = pages.recurring;
+  const monthly = subscriptions.reduce(
+    (sum, subscription) => sum + subscription.amount.amount_minor,
+    0,
+  );
+  const annual = subscriptions.reduce(
+    (sum, subscription) => sum + subscription.annual.amount_minor,
+    0,
+  );
+  assert.ok(subscriptions.length > 0);
+  assert.equal(monthly, overview.subscriptions.amount_minor);
+  assert.equal(annual, monthly * 12);
   assert.match(html, /data-period="monthly"/);
   assert.match(html, /data-period="annual"/);
-  assert.match(html, /data-monthly="\$85\.64"/);
-  assert.match(html, /data-annual="\$1,027\.68"/);
+  assert.ok(
+    html.includes(
+      `data-recurring-total data-monthly="${formatMoney({ amount_minor: monthly, currency: "USD" })}" data-annual="${formatMoney({ amount_minor: annual, currency: "USD" })}"`,
+    ),
+  );
   assert.match(html, /Utilities/);
   assert.doesNotMatch(html, /Inactive recurring payments/);
 });
@@ -1837,63 +2086,78 @@ test("auth, empty, and error states render without application data dependencies
   assert.match(notFound, /Back to dashboard/);
 });
 
-test("demo finance arithmetic stays internally consistent", () => {
-  const categoryTotal = demo.categories.reduce((sum, category) => sum + category.amount.amount_minor, 0);
-  const previousCategoryTotal = demo.categories.reduce(
-    (sum, category) => sum + category.previousAmount.amount_minor,
-    0,
-  );
-  const subscriptionTotal = demo.subscriptions.reduce((sum, subscription) => sum + subscription.amount.amount_minor, 0);
-  const portfolioAccountTotal = demo.accounts
-    .filter((account) => account.type === "Investment")
-    .reduce((sum, account) => sum + account.balance.amount_minor, 0);
-  const holdingTotal = demo.holdings.reduce((sum, holding) => sum + holding.value.amount_minor, 0);
-  assert.equal(categoryTotal, demo.overview.spending.amount_minor);
+test("page models stay arithmetically consistent across views", () => {
+  const sum = (items, amount) =>
+    items.reduce((total, item) => total + amount(item), 0);
+  const { dashboard, transactions, recurring, portfolio, accounts } = pages;
+  const spending = dashboard.overview.spending.amount_minor;
+  const details = transactions.spendingDetails;
+
+  // Both pages default to this month.
+  assert.equal(details.total.amount_minor, spending);
+  assert.equal(transactions.overview.spending.amount_minor, spending);
   assert.equal(
-    previousCategoryTotal,
-    demo.spendingDetails.previousTotal.amount_minor,
+    sum(details.categories, (category) => category.amount.amount_minor),
+    spending,
   );
+  assert.equal(sum(details.seriesValues, (value) => value), spending);
   assert.equal(
-    demo.spendingDetails.seriesValues.reduce(
-      (sum, value) => sum + value,
-      0,
-    ),
-    demo.spendingDetails.total.amount_minor,
+    sum(details.categories, (category) => category.count),
+    details.transactionCount,
   );
-  assert.equal(
-    demo.spendingDetails.categories.reduce(
-      (sum, category) => sum + category.count,
-      0,
-    ),
-    demo.spendingDetails.transactionCount,
+  // Categories with no spending this month drop out of the list, so their
+  // prior-period spending appears only in the prior total.
+  assert.ok(
+    sum(details.categories, (category) => category.previousAmount.amount_minor) <=
+      details.previousTotal.amount_minor,
   );
-  assert.equal(subscriptionTotal, demo.overview.subscriptions.amount_minor);
-  assert.equal(portfolioAccountTotal, demo.overview.portfolio.amount_minor);
-  assert.equal(holdingTotal, demo.overview.portfolio.amount_minor);
-  const cashBalance = demo.accounts
-    .filter((account) =>
-      ["cash", "taxable_investment"].includes(account.balanceGroup),
-    )
-    .reduce((sum, account) => sum + account.balance.amount_minor, 0);
-  const shortTermWorth =
-    cashBalance +
-    demo.accounts
-      .filter((account) => account.balanceGroup === "credit_card")
-      .reduce((sum, account) => sum + account.balance.amount_minor, 0);
-  const netWorth =
-    demo.accounts
-      .filter((account) => account.balanceGroup !== "excluded")
-      .reduce((sum, account) => sum + account.balance.amount_minor, 0) +
-    demo.manualAssets.reduce(
-      (sum, asset) => sum + asset.value.amount_minor,
-      0,
+  // The dashboard previews the largest categories as shares of the total.
+  assert.ok(
+    sum(dashboard.categories, (category) => category.amount.amount_minor) <=
+      spending,
+  );
+  for (const category of dashboard.categories) {
+    assert.equal(
+      category.percent,
+      Math.round((category.amount.amount_minor * 10_000) / spending) / 100,
     );
-  assert.equal(cashBalance, demo.overview.cashBalance.amount_minor);
+  }
+
   assert.equal(
-    shortTermWorth,
-    demo.overview.shortTermWorth.amount_minor,
+    sum(recurring.subscriptions, (item) => item.amount.amount_minor),
+    recurring.overview.subscriptions.amount_minor,
   );
-  assert.equal(netWorth, demo.overview.netWorth.amount_minor);
+  assert.equal(
+    recurring.overview.subscriptions.amount_minor,
+    dashboard.overview.subscriptions.amount_minor,
+  );
+
+  const groupTotal = (...groups) =>
+    sum(
+      accounts.accounts.filter((account) =>
+        groups.includes(account.balanceGroup),
+      ),
+      (account) => account.balance.amount_minor,
+    );
+  const portfolioTotal = portfolio.overview.portfolio.amount_minor;
+  assert.equal(
+    sum(portfolio.holdings, (holding) => holding.value.amount_minor),
+    portfolioTotal,
+  );
+  assert.equal(groupTotal("taxable_investment", "retirement"), portfolioTotal);
+  assert.equal(accounts.overview.portfolio.amount_minor, portfolioTotal);
+
+  const cashBalance = groupTotal("cash", "taxable_investment");
+  const shortTermWorth = cashBalance - groupTotal("credit_card");
+  const netWorth =
+    groupTotal("cash", "taxable_investment", "retirement") +
+    sum(accounts.manualAssets, (asset) => asset.value.amount_minor) -
+    groupTotal("credit_card", "loan");
+  for (const overview of [accounts.overview, dashboard.overview]) {
+    assert.equal(overview.cashBalance.amount_minor, cashBalance);
+    assert.equal(overview.shortTermWorth.amount_minor, shortTermWorth);
+    assert.equal(overview.netWorth.amount_minor, netWorth);
+  }
   assert.equal(formatMoney({ amount_minor: 8564, currency: "USD" }), "$85.64");
   assert.equal(formatMoney({ amount_minor: 219100, currency: "USD" }, { sign: true }), "+$2,191.00");
 });

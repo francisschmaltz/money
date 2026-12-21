@@ -17,10 +17,11 @@ import {
   registerFinanceTools,
 } from "../app/mcp/index.js";
 import { createFinanceService } from "../app/services/financeService.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
-import { createDemoPlanningService } from "../app/services/demoPlanningService.js";
+import { demoServices } from "./support/demo.js";
 
 const NOW = new Date("2026-07-27T01:02:03.000Z");
+// Every test here only reads, so they share one seeded demo runtime.
+const demo = await demoServices(test);
 
 function fixtureData(toolName, input) {
   switch (toolName) {
@@ -221,7 +222,7 @@ function makeFinanceService(overrides = {}) {
 
 function captureRegisteredTools(
   financeService = makeFinanceService(),
-  planningService = createDemoPlanningService(),
+  planningService = demo.planningService,
 ) {
   const tools = new Map();
   const server = {
@@ -986,7 +987,7 @@ test("accepts every real FinanceService wrapper and translates MCP filters", asy
 });
 
 test("the complete demo dataset satisfies every native card contract", async () => {
-  const tools = captureRegisteredTools(createDemoFinanceService());
+  const tools = captureRegisteredTools(demo.financeService);
 
   for (const [toolName, { callback }] of tools) {
     const result = await callback(
@@ -1020,7 +1021,7 @@ test("the complete demo dataset satisfies every native card contract", async () 
   );
   assert.doesNotMatch(
     JSON.stringify(creditScores.structuredContent.data),
-    /Demo User|Household member|@/,
+    /Demo User|Alex Demo|@/,
   );
   assert.match(
     FINANCE_MCP_INSTRUCTIONS,

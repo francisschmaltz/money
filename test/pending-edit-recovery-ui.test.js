@@ -5,11 +5,11 @@ import test from "node:test";
 
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
+import { demoPage } from "./support/demo.js";
 import { viewHelpers } from "../app/routes/web.js";
 
 const viewsRoot = path.resolve("app/views");
-const demo = buildDemoModel();
+const demo = await demoPage(test, "transactions");
 const recovery = {
   id: "recovery-1",
   state: "open",

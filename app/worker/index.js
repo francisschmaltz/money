@@ -65,8 +65,8 @@ export async function startFinanceWorker(
   config,
   { onReady = null, applicationRuntime = null } = {},
 ) {
-  if (!config || config.demoMode) {
-    throw new Error("The finance worker requires DATABASE_URL");
+  if (!config) {
+    throw new Error("The finance worker requires a configuration");
   }
   const {
     repository,

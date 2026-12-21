@@ -15,7 +15,7 @@
         </a>
         <% if (code >= 500) { %><a class="button button--secondary" href="/settings#connections">Check connections</a><% } %>
       </div>
-      <small>Request ID: <%= requestId %></small>
+      <% if (locals.requestId) { %><small>Request ID: <%= requestId %></small><% } %>
     </section>
   </main>
   <%- include("../partials/footer") %>

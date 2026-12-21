@@ -21,7 +21,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: `NODE_ENV=test DEMO_MODE=true DEMO_SCENARIO=${demoScenario} AUTH_MODE=mock DATABASE_URL= HOST=127.0.0.1 PORT=${port} PUBLIC_BASE_URL=${baseURL} node app/index.js`,
+    command: `NODE_ENV=test DEMO_MODE=true DEMO_SCENARIO=${demoScenario} DEMO_NOW=2026-07-26T18:42:00Z AUTH_MODE=mock DATABASE_URL= HOST=127.0.0.1 PORT=${port} PUBLIC_BASE_URL=${baseURL} node app/index.js`,
     url: `${baseURL}/health/ready`,
     reuseExistingServer: false,
     timeout: 120_000,

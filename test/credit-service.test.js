@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FINANCE_TOOL_NAMES } from "../app/mcp/constants.js";
-import { createDemoFinanceService } from "../app/services/demoFinanceService.js";
+import { demoServices } from "./support/demo.js";
 import { createFinanceService } from "../app/services/financeService.js";
 
 const FRESHNESS = {
@@ -221,8 +221,8 @@ test("credit page keeps current card data when history and tracked scores fail",
   }
 });
 
-test("demo credit data follows the production shape and exposes manual scores through MCP", async () => {
-  const service = createDemoFinanceService();
+test("demo credit data follows the production shape and exposes manual scores through MCP", async (t) => {
+  const { financeService: service } = await demoServices(t);
   const credit = await service.getCreditSummary();
   const accounts = await service.listAccounts({
     balance_group: "credit_card",

@@ -215,7 +215,7 @@ export class PglitePool {
  * type parsing (int8 and dates as strings). PGlite is a dev dependency:
  * production never runs demo mode, so it is imported only here.
  */
-export async function createPglitePool({ dataDir } = {}) {
+export async function createPglitePool({ dataDir, loadDataDir } = {}) {
   const [{ PGlite }, { pg_trgm }, { unaccent }] = await Promise.all([
     import("@electric-sql/pglite"),
     import("@electric-sql/pglite/contrib/pg_trgm"),
@@ -223,6 +223,7 @@ export async function createPglitePool({ dataDir } = {}) {
   ]);
   const db = await PGlite.create({
     dataDir,
+    loadDataDir,
     extensions: { pg_trgm, unaccent },
     parsers: {
       [OID.INT8]: identity,

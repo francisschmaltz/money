@@ -80,13 +80,15 @@ npm run dev
 ```
 
 The example file defaults to `DEMO_MODE=true` and `AUTH_MODE=mock`. Open
-`http://127.0.0.1:3000`. Demo mode uses deterministic fixtures and does not
-contact PostgreSQL, Plaid, Duo, or LM Studio.
+`http://127.0.0.1:3000`. Demo mode runs the real app (services, worker,
+migrations) over an in-process PostgreSQL (PGlite) seeded with about 13 months
+of household activity dated relative to today (`app/demo/seed.js`). It needs
+no PostgreSQL, Plaid, Duo, or LM Studio, and every restart starts fresh. Set
+`DEMO_NOW` to an ISO time to pin the clock, as the Playwright suite does. With
+Plaid sandbox keys set, linking runs against the Plaid sandbox.
 
-Set `DEMO_SCENARIO=ux-stress` to audit hostile responsive states with
-hundreds of transactions, long labels, large values, pending activity,
-income, transfers, and empty-spending searches. The default scenario
-remains the smaller everyday demo.
+Set `DEMO_SCENARIO=ux-stress` to add an account with hundreds of long-named
+transactions and extreme values for auditing responsive states.
 
 Mock authentication is rejected when `NODE_ENV=production`.
 

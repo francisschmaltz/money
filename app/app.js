@@ -206,8 +206,8 @@ export function createApp({
 
   app.get("/health/ready", async (_request, response) => {
     const state = readiness(config);
-    let databaseReady = config.demoMode;
-    if (!config.demoMode && pool) {
+    let databaseReady = false;
+    if (pool) {
       try {
         databaseReady = await checkDatabase(pool);
       } catch {
@@ -365,8 +365,6 @@ export function createApp({
       requireAdmin,
       financeService,
       planningService,
-      demoMode: config.demoMode,
-      demoScenario: config.demoScenario,
       mapkitTokenProvider: effectiveMapkitTokenProvider,
     }),
   );

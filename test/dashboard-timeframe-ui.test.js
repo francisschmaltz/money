@@ -4,14 +4,27 @@ import path from "node:path";
 
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
-import { viewHelpers } from "../app/routes/web.js";
+import { demoPage } from "./support/demo.js";
+import { formatMoney, viewHelpers } from "../app/routes/web.js";
 
 const dashboardView = path.resolve("app/views/dashboard.ejs");
+const demo = await demoPage(test, "dashboard");
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function trendClass(direction) {
+  return direction === "up"
+    ? "trend--negative"
+    : direction === "down"
+      ? "trend--positive"
+      : "";
+}
 
 async function renderDashboard(overrides = {}) {
   return ejs.renderFile(dashboardView, {
-    ...buildDemoModel(),
+    ...demo,
     ...viewHelpers,
     activePath: "/",
     currentPath: "/",
@@ -79,22 +92,51 @@ test("dashboard keeps the compact balance selector below the history chart witho
 test("dashboard labels every independently scoped section instead of implying one global timeframe", async () => {
   const html = await renderDashboard();
 
-  assert.match(html, /Jul 19–25 vs Jul 12–18/);
-  assert.match(html, /Last 1 month/);
-  assert.match(html, /Current active subscriptions/);
+  const [weekly, investments, subscriptions] = [
+    "weekly",
+    "investments",
+    "subscriptions",
+  ].map((family) =>
+    demo.insights[family].find((insight) => !insight.isDemoted),
+  );
+  assert.ok(weekly && investments && subscriptions);
+  assert.match(
+    weekly.timeframe,
+    /^[A-Z][a-z]{2} \d{1,2}–(?:[A-Z][a-z]{2} )?\d{1,2} vs [A-Z][a-z]{2} \d{1,2}–(?:[A-Z][a-z]{2} )?\d{1,2}$/,
+  );
+  assert.ok(
+    html.includes(`<p class="insight-timeframe">${weekly.timeframe}</p>`),
+  );
+  assert.equal(investments.timeframe, "Last 1 month");
+  assert.match(html, /<p class="insight-timeframe">Last 1 month<\/p>/);
+  assert.equal(subscriptions.timeframe, "Current active subscriptions");
+  assert.match(
+    html,
+    /<p class="insight-timeframe">Current active subscriptions<\/p>/,
+  );
   assert.match(
     html,
     /<p class="card-kicker">This month<\/p>\s*<h2 id="spending-heading">Spend by category<\/h2>/,
   );
-  assert.match(html, /-10\.4% MoM/);
+  assert.match(demo.spendingMoMLabel, /^[+-]?\d+\.\d% MoM$/);
   assert.match(
     html,
-    /class="category-row__label"><strong>Housing<\/strong><small>35% of spending<\/small><\/span>[\s\S]*?class="category-row__value">[\s\S]*?<strong>\$1,450\.00<\/strong>[\s\S]*?<small class="trend--positive">-6\.5% MoM<\/small>/,
+    new RegExp(
+      `<strong>${escapeRegExp(formatMoney(demo.overview.spending))}</strong>\\s*<span class="mom-change ${trendClass(demo.spendingTrendDirection)}">${escapeRegExp(demo.spendingMoMLabel)}</span>`,
+    ),
   );
-  assert.match(
-    html,
-    /class="category-row__label"><strong>Dining<\/strong><small>13% of spending<\/small><\/span>[\s\S]*?class="category-row__value">[\s\S]*?<strong>\$521\.46<\/strong>[\s\S]*?<small class="trend--negative">\+38\.0% MoM<\/small>/,
-  );
+  assert.ok(demo.categories.length > 0);
+  for (const category of demo.categories) {
+    const momClass =
+      category.momBasisPoints == null ? "" : trendClass(category.momDirection);
+    assert.match(
+      html,
+      new RegExp(
+        `class="category-row__label"><strong>${escapeRegExp(category.label)}</strong><small>${escapeRegExp(category.percent)}% of spending</small></span>\\s*<span class="category-row__value">\\s*<strong>${escapeRegExp(formatMoney(category.amount))}</strong>\\s*<small class="${momClass}">${escapeRegExp(category.momLabel)}</small>`,
+      ),
+      `${category.label} shows its amount and month-over-month change`,
+    );
+  }
   assert.match(html, /Latest activity across all accounts/);
   assert.doesNotMatch(html, />Current period</);
   assert.doesNotMatch(html, /over the displayed history/);

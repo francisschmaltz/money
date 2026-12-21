@@ -5,13 +5,31 @@ import { readFile } from "node:fs/promises";
 
 import ejs from "ejs";
 
-import { buildDemoModel } from "../app/demo/webFixtures.js";
+import { DEMO_VIEWER, demoServices } from "./support/demo.js";
 import { viewHelpers } from "../app/routes/web.js";
 
 const viewsRoot = path.resolve("app/views");
+const { financeService } = await demoServices(test);
 
-async function renderTransactions(overrides = {}) {
-  const demo = buildDemoModel();
+// The transactions page with the latest posted transaction from `merchant`
+// selected, as the router would load it.
+async function selectedTransactionPage(merchant) {
+  const { data } = await financeService.listTransactions({
+    merchant,
+    status: "posted",
+    limit: 1,
+  });
+  const model = await financeService.getPageData("transactions", {
+    query: { transaction: data.transactions[0].id },
+    user: { id: DEMO_VIEWER.id },
+  });
+  return { viewer: DEMO_VIEWER, ...model };
+}
+
+const groceries = await selectedTransactionPage("Whole Foods Market");
+const payroll = await selectedTransactionPage("Acme Payroll");
+
+async function renderTransactions(demo, overrides = {}) {
   return ejs.renderFile(path.join(viewsRoot, "transactions.ejs"), {
     ...demo,
     ...viewHelpers,
@@ -26,11 +44,8 @@ async function renderTransactions(overrides = {}) {
 }
 
 test("posted USD purchases can be partially spent from active goals", async () => {
-  const demo = buildDemoModel();
-  const selectedTransaction = demo.transactions.find(
-    (transaction) => transaction.id === "txn_whole_foods",
-  );
-  const html = await renderTransactions({
+  const { selectedTransaction } = groceries;
+  const html = await renderTransactions(groceries, {
     selectedTransaction,
     selectedTransactionSplits: [],
     selectedTransactionSplitVersion: 0,
@@ -90,7 +105,9 @@ test("posted USD purchases can be partially spent from active goals", async () =
   assert.match(html, /<strong>Spend from goal<\/strong>/);
   assert.match(
     html,
-    /data-endpoint="\/api\/v1\/transactions\/txn_whole_foods\/goal-spends"/,
+    new RegExp(
+      `data-endpoint="/api/v1/transactions/${selectedTransaction.id}/goal-spends"`,
+    ),
   );
   assert.match(
     html,
@@ -109,7 +126,16 @@ test("posted USD purchases can be partially spent from active goals", async () =
     html,
     /value="brokerage" data-source-label="Brokerage">Brokerage · overspend allowed<\/option>/,
   );
-  assert.match(html, /data-money-minor="amount_minor"[^>]*value="103\.42"/);
+  const unassigned = (
+    (Math.abs(selectedTransaction.amount.amount_minor) - 3_500) /
+    100
+  ).toFixed(2);
+  assert.match(
+    html,
+    new RegExp(
+      `data-money-minor="amount_minor"[^>]*value="${unassigned.replace(".", "\\.")}"`,
+    ),
+  );
   assert.match(
     html,
     /name="expected_transaction_version" value="3"/,
@@ -123,11 +149,9 @@ test("posted USD purchases can be partially spent from active goals", async () =
 });
 
 test("income does not expose Spend from goal", async () => {
-  const demo = buildDemoModel();
-  const selectedTransaction = demo.transactions.find(
-    (transaction) => transaction.id === "txn_payroll",
-  );
-  const html = await renderTransactions({
+  const { selectedTransaction } = payroll;
+  assert.ok(selectedTransaction.amount.amount_minor > 0);
+  const html = await renderTransactions(payroll, {
     selectedTransaction,
     selectedTransactionGoalSpending: {
       transaction_id: selectedTransaction.id,
@@ -142,11 +166,8 @@ test("income does not expose Spend from goal", async () => {
 });
 
 test("blocked posted outflows disclose why goal spending is unavailable", async () => {
-  const demo = buildDemoModel();
-  const selectedTransaction = demo.transactions.find(
-    (transaction) => transaction.id === "txn_whole_foods",
-  );
-  const html = await renderTransactions({
+  const { selectedTransaction } = groceries;
+  const html = await renderTransactions(groceries, {
     selectedTransaction,
     selectedTransactionGoalSpending: {
       transaction_id: selectedTransaction.id,
@@ -166,16 +187,15 @@ test("blocked posted outflows disclose why goal spending is unavailable", async 
   );
   assert.doesNotMatch(
     html,
-    /data-endpoint="\/api\/v1\/transactions\/txn_whole_foods\/goal-spends"\s+data-method="POST"/,
+    new RegExp(
+      `data-endpoint="/api/v1/transactions/${selectedTransaction.id}/goal-spends"\\s+data-method="POST"`,
+    ),
   );
 });
 
 test("existing goal spending stays reversible after the transaction becomes ineligible", async () => {
-  const demo = buildDemoModel();
-  const selectedTransaction = demo.transactions.find(
-    (transaction) => transaction.id === "txn_whole_foods",
-  );
-  const html = await renderTransactions({
+  const { selectedTransaction } = groceries;
+  const html = await renderTransactions(groceries, {
     selectedTransaction,
     selectedTransactionGoalSpending: {
       transaction_id: selectedTransaction.id,
@@ -210,7 +230,9 @@ test("existing goal spending stays reversible after the transaction becomes inel
   );
   assert.doesNotMatch(
     html,
-    /data-endpoint="\/api\/v1\/transactions\/txn_whole_foods\/goal-spends"\s+data-method="POST"/,
+    new RegExp(
+      `data-endpoint="/api/v1/transactions/${selectedTransaction.id}/goal-spends"\\s+data-method="POST"`,
+    ),
   );
 });
 

@@ -43,8 +43,8 @@ navigation does not require parsing web URLs. Supported entities are
 - `/recurring` accepts `include_frequent_spending=true`; default remains
   subscriptions/bills. Native detail reads also support inactive streams.
 - `/net-worth?include_components=true` includes Cash Balance, Short-Term Worth,
-  and Retirement in the historical series. Demo fixtures have only the current
-  component snapshot; earlier components remain null with a partial warning.
+  and Retirement in the historical series. Days before component snapshots
+  were recorded remain null with a partial warning.
 - `/portfolio` accepts `holdings_cursor` with `holdings_limit` (maximum 100)
   and returns `page_info`. Total value, allocation, and performance continue to
   cover the entire selected portfolio. Cursors are scoped to retirement scope

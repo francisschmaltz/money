@@ -17,6 +17,7 @@ import {
   identityForStoredIdentity,
   validateOidcConfiguration,
 } from "../app/auth.js";
+import { loadConfig } from "../app/config.js";
 import { createMobileAuth, MemoryMobileAuthStore } from "../app/mobileAuth.js";
 
 const issuer =
@@ -604,4 +605,34 @@ test("OIDC callback rejects the wrong state before token exchange", async () => 
     `${callback.body.name} ${callback.body.code}`,
     /OAUTH_INVALID_RESPONSE|OAUTH_JWT_CLAIM_COMPARISON_FAILED|unexpected/i,
   );
+});
+
+test("a pinned demo clock issues browser-session cookies", async () => {
+  const cookieFor = async (environment) => {
+    const app = express();
+    app.use(
+      createSessionMiddleware({
+        config: loadConfig({
+          NODE_ENV: "test",
+          DEMO_MODE: "true",
+          ...environment,
+        }),
+        pool: null,
+      }),
+    );
+    app.get("/", (request, response) => {
+      request.session.touched = true;
+      response.end();
+    });
+    const response = await request(app).get("/").expect(200);
+    return response.headers["set-cookie"][0];
+  };
+
+  // The browser keeps its own clock, so an Expires date from a server
+  // pinned to the past would be dropped on arrival.
+  assert.doesNotMatch(
+    await cookieFor({ DEMO_NOW: "2026-07-26T18:42:00Z" }),
+    /Expires=/,
+  );
+  assert.match(await cookieFor({}), /Expires=/);
 });

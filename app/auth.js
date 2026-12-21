@@ -253,7 +253,9 @@ export function createSessionMiddleware({ config, pool }) {
       httpOnly: true,
       sameSite: "lax",
       secure: config.production,
-      maxAge: AUTHENTICATED_SESSION_MAX_AGE_MS,
+      // A demo with a pinned clock would date the cookie in the past for
+      // the browser, so it gets a browser-session cookie instead.
+      maxAge: config.demoNow ? undefined : AUTHENTICATED_SESSION_MAX_AGE_MS,
     },
   };
 

@@ -62,28 +62,8 @@ export class AppearancePreferenceService {
   }
 }
 
-export class DemoAppearancePreferenceService {
-  #preferences = new Map();
-
-  async getAppearancePreference(userId) {
-    const id = assertUserId(userId);
-    return this.#preferences.get(id) ?? DEFAULT_APPEARANCE_PREFERENCE;
-  }
-
-  async setAppearancePreference(userId, appearance) {
-    const id = assertUserId(userId);
-    const preference = assertAppearancePreference(appearance);
-    this.#preferences.set(id, preference);
-    return preference;
-  }
-}
-
 export function createAppearancePreferenceService({ repository } = {}) {
   return new AppearancePreferenceService({ repository });
-}
-
-export function createDemoAppearancePreferenceService() {
-  return new DemoAppearancePreferenceService();
 }
 
 export function createAppearancePreferenceResolver({
