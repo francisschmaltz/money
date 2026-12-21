@@ -2790,36 +2790,45 @@
     });
     setMergeMode(false);
 
+    // A net worth role saves as soon as it changes. Saves run in order, so
+    // the last choice wins; a failed save puts the select back.
     document.querySelectorAll("[data-account-group-form]").forEach((form) => {
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const accountId = form.dataset.accountId;
-        const select = form.querySelector('select[name="balance_group"]');
-        const status = form.querySelector("[data-save-status]");
-        const submit = form.querySelector('button[type="submit"]');
-        submit.disabled = true;
+      const accountId = form.dataset.accountId;
+      const select = form.querySelector('select[name="balance_group"]');
+      const status = form.querySelector("[data-save-status]");
+      let savedValue = select.value;
+      let queue = Promise.resolve();
+      const save = async (value) => {
+        if (value === savedValue) return;
         if (status) status.textContent = "Saving…";
         try {
-          await api(
+          const payload = await api(
             `/api/v1/accounts/${encodeURIComponent(accountId)}/balance-group`,
             {
               method: "PUT",
-              body: { balance_group: select.value || null },
+              body: { balance_group: value || null },
             },
           );
+          savedValue = value;
           const current = form.querySelector("small");
+          const effective = payload?.account?.balance_group;
           if (current) {
             const prefix = current.textContent.split(" · currently ")[0];
             current.textContent = `${prefix} · currently ${
-              select.value ? wealthGroupLabels[select.value] : "automatic"
+              wealthGroupLabels[effective] || "unclassified"
             }`;
           }
           if (status) status.textContent = "Saved";
         } catch (error) {
+          select.value = savedValue;
           if (status) status.textContent = error.message || "Couldn’t save";
-        } finally {
-          submit.disabled = false;
         }
+      };
+      select.addEventListener("change", () => form.requestSubmit());
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const value = select.value;
+        queue = queue.then(() => save(value));
       });
     });
 

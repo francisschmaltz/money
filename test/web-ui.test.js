@@ -1235,6 +1235,10 @@ test("settings exposes account grouping and manual asset CRUD controls", async (
     query: { asset: "asset_demo_vehicle" },
   });
   assert.match(html, /data-account-group-form/);
+  // Roles save on change, so the row has no Save button.
+  const groupForm = html.match(/<form[^>]*data-account-group-form[\s\S]*?<\/form>/)?.[0] ?? "";
+  assert.match(groupForm, /<select name="balance_group">/);
+  assert.doesNotMatch(groupForm, /<button/);
   assert.match(html, /id="account-account_demo_checking"/);
   assert.match(html, /value="taxable_investment"/);
   assert.match(

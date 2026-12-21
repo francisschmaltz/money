@@ -5246,7 +5246,7 @@ h3 {
 }
 
 .account-group-row {
-  grid-template-columns: 42px minmax(0, 1fr) minmax(170px, 220px) auto;
+  grid-template-columns: 42px minmax(0, 1fr) minmax(170px, 220px);
 }
 
 .compact-field select,
@@ -6620,13 +6620,8 @@ kbd {
   }
 
   .account-group-row .compact-field,
-  .account-group-row .button,
   .account-group-row__status {
     grid-column: 2;
-  }
-
-  .account-group-row .button {
-    width: 100%;
   }
 
   .manual-asset-form,
