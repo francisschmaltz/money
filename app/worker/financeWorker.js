@@ -84,12 +84,19 @@ export class FinanceWorker {
           const items = await repository.listPlaidItems(
             payload.workspaceId,
           );
+          // One failing connection must not hold back everyone's
+          // snapshots, recurring detection, and insights.
           for (const item of items.filter(
             (candidate) => candidate.status === "active",
           )) {
-            await plaidSyncService.syncItem(item.id, {
-              enqueueDerived: false,
-            });
+            await plaidSyncService
+              .syncItem(item.id, { enqueueDerived: false })
+              .catch((error) =>
+                log("warn", "Nightly Plaid sync failed", {
+                  itemId: item.id,
+                  error: error?.message,
+                }),
+              );
           }
           await settle("nightly.snapshots", () =>
             repository.takeDailySnapshots(
