@@ -7060,14 +7060,12 @@ kbd {
 }
 
 .safe-to-spend-breakdown,
-.plan-math,
-.goal-composition {
+.plan-math {
   margin: 0;
 }
 
 .safe-to-spend-breakdown > div,
-.plan-math > div,
-.goal-composition > div {
+.plan-math > div {
   display: flex;
   justify-content: space-between;
   gap: 20px;
@@ -7076,14 +7074,12 @@ kbd {
 }
 
 .safe-to-spend-breakdown dt,
-.plan-math dt,
-.goal-composition dt {
+.plan-math dt {
   color: var(--ink-soft);
 }
 
 .safe-to-spend-breakdown dd,
-.plan-math dd,
-.goal-composition dd {
+.plan-math dd {
   margin: 0;
   font-weight: 680;
   text-align: right;
@@ -7224,10 +7220,10 @@ kbd {
   display: flex;
   flex-direction: column;
   padding: 22px;
+  container-type: inline-size;
 }
 
-.goal-card__heading,
-.goal-card__money {
+.goal-card__heading {
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -7248,8 +7244,7 @@ kbd {
   white-space: nowrap;
 }
 
-.goal-card__heading p,
-.goal-card__money span {
+.goal-card__heading p {
   margin: 3px 0 0;
   color: var(--ink-soft);
   font-size: var(--text-sm);
@@ -7274,38 +7269,89 @@ kbd {
   background: var(--green);
 }
 
-.goal-card__money {
-  align-items: baseline;
-  justify-content: flex-start;
-  margin-bottom: 12px;
-}
-
-.goal-plan-summary {
+.goal-card__figures {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  margin: 0 0 12px;
-  border-radius: var(--radius-sm);
-  background: var(--line);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 10px;
 }
 
-.goal-plan-summary > div {
+.goal-card__figures > div,
+.goal-plan-summary > div,
+.goal-composition > div {
   display: grid;
-  gap: 3px;
-  padding: 11px 12px;
-  background: var(--surface-muted);
+  min-width: 0;
+  align-content: start;
+  gap: 2px;
 }
 
-.goal-plan-summary dt {
+.goal-card__figures dt {
   color: var(--ink-soft);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
 }
 
-.goal-plan-summary dd {
+.goal-card__figures dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.goal-card__schedule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.goal-plan-summary,
+.goal-composition {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0 0 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.goal-plan-summary dt,
+.goal-composition dt {
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+}
+
+.goal-plan-summary dd,
+.goal-composition dd {
+  min-width: 0;
   margin: 0;
   font-size: var(--text-sm);
-  font-weight: 720;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 380px) {
+  .goal-card__figures {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .goal-card__figures > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .goal-card__figures dd {
+    font-size: var(--text-md);
+  }
+
+  .goal-plan-summary,
+  .goal-composition {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .goal-plan-summary__usage--over dt,
@@ -7330,31 +7376,6 @@ kbd {
 
 .goal-plan-overage strong {
   font-size: var(--text-md);
-}
-
-.goal-composition {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 16px;
-  font-size: var(--text-sm);
-}
-
-.goal-composition > div {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-  justify-content: initial;
-  gap: 3px;
-}
-
-.goal-composition dd {
-  min-width: 0;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.goal-composition__schedule {
-  grid-column: 1 / -1;
 }
 
 .goal-card__actions {
@@ -8340,14 +8361,6 @@ kbd {
     padding: 18px;
   }
 
-  .goal-plan-summary > div {
-    padding: 9px 10px;
-  }
-
-  .goal-plan-summary dd,
-  .goal-composition dd {
-    font-size: var(--text-sm);
-  }
 }
 
 /* UX repair program: shared containment and transaction explorer */

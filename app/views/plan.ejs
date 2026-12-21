@@ -358,10 +358,20 @@
             >
               <span style="width: <%= Math.min(100, goal.progress_basis_points / 100) %>%"></span>
             </div>
-            <div class="goal-card__money">
-              <strong><%= formatMoney(goal.funded) %></strong>
-              <span>of <%= formatMoney({ amount_minor: goal.target_amount_minor, currency: goal.currency_code }) %></span>
-            </div>
+            <dl class="goal-card__figures" aria-label="<%= goal.name %> funding">
+              <div><dt>Funded</dt><dd><%= formatMoney(goal.funded) %></dd></div>
+              <div><dt>Still needed</dt><dd><%= formatMoney(goal.shortfall) %></dd></div>
+              <div><dt>Target</dt><dd><%= formatMoney({ amount_minor: goal.target_amount_minor, currency: goal.currency_code }) %></dd></div>
+            </dl>
+            <p class="goal-card__schedule">
+              <i class="ph ph-arrows-clockwise" aria-hidden="true"></i>
+              <% if (schedule) { %>
+                <%= formatMoney({ amount_minor: schedule.amount_minor, currency: goal.currency_code }) %>
+                <%= schedule.cadence === "biweekly_friday" ? "every other Friday" : `monthly on day ${schedule.monthly_day}` %><%= schedule.status === "paused" ? " · paused" : "" %>
+              <% } else { %>
+                No automatic funding
+              <% } %>
+            </p>
             <dl class="goal-plan-summary" aria-label="<%= goal.name %> spending plan">
               <div><dt>Planned</dt><dd><%= formatMoney(goalPlanned(goal)) %></dd></div>
               <div><dt>Actual</dt><dd><%= formatMoney(goalActual(goal)) %></dd></div>
@@ -379,24 +389,12 @@
             <% } %>
             <dl class="goal-composition">
               <div><dt>Cash</dt><dd><%= formatMoney(goal.cash_earmarked) %></dd></div>
-              <div><dt>Brokerage earmark</dt><dd><%= formatMoney(goal.brokerage_earmarked) %></dd></div>
-              <div><dt>Brokerage backed now</dt><dd><%= formatMoney(goal.brokerage_backed) %></dd></div>
+              <div><dt>Brokerage</dt><dd><%= formatMoney(goal.brokerage_earmarked) %></dd></div>
+              <div><dt>Backed now</dt><dd><%= formatMoney(goal.brokerage_backed) %></dd></div>
               <div><dt>Spent</dt><dd><%= formatMoney(goal.spent || { amount_minor: 0, currency: goal.currency_code }) %></dd></div>
-              <div><dt>Still needed</dt><dd><%= formatMoney(goal.shortfall) %></dd></div>
               <% if (unfundedSpend.amount_minor > 0) { %>
                 <div class="goal-composition__warning"><dt>Unfunded spending</dt><dd><%= formatMoney(unfundedSpend) %></dd></div>
               <% } %>
-              <div class="goal-composition__schedule">
-                <dt>Automatic funding</dt>
-                <dd>
-                  <% if (schedule) { %>
-                    <%= formatMoney({ amount_minor: schedule.amount_minor, currency: goal.currency_code }) %>
-                    <%= schedule.cadence === "biweekly_friday" ? "every other Friday" : `monthly on day ${schedule.monthly_day}` %><%= schedule.status === "paused" ? " · paused" : "" %>
-                  <% } else { %>
-                    Not set
-                  <% } %>
-                </dd>
-              </div>
             </dl>
 
             <div class="goal-card__actions">
