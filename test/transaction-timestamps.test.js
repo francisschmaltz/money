@@ -65,19 +65,15 @@ test("PostgreSQL DATE values stay canonical and remain eligible for spending", (
   );
 });
 
-test("complete period reads paginate beyond two hundred transactions", async () => {
+test("complete period reads fetch the whole period in one query", async () => {
   const rows = Array.from({ length: 205 }, (_, index) =>
     repositoryTransaction(index),
   );
-  const batches = [
-    rows.slice(0, 101),
-    rows.slice(100, 201),
-    rows.slice(200),
-  ];
-  let call = 0;
+  const queries = [];
   const repository = new PgFinanceRepository({
-    async query() {
-      return { rows: batches[call++] ?? [] };
+    async query(sql, values) {
+      queries.push(values);
+      return { rows };
     },
   });
 
@@ -86,7 +82,8 @@ test("complete period reads paginate beyond two hundred transactions", async () 
     endOn: "2026-07-28",
   });
 
-  assert.equal(call, 3);
+  assert.equal(queries.length, 1);
+  assert.ok(queries[0].includes(250_001), "the limit covers the whole period");
   assert.equal(result.length, 205);
   assert.equal(new Set(result.map((transaction) => transaction.id)).size, 205);
 });

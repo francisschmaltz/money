@@ -5,6 +5,8 @@ import { withTransaction } from "./pool.js";
 import { stableId } from "../services/ids.js";
 
 const DEFAULT_WORKSPACE_ID = "shared";
+// Upper bound for whole-period reads; far above any household's history.
+const PERIOD_TRANSACTION_LIMIT = 250_000;
 const APPEARANCE_PREFERENCES = new Set(["system", "light", "dark"]);
 const BALANCE_GROUPS = new Set([
   "cash",
@@ -4899,9 +4901,12 @@ export class PgFinanceRepository {
       activeAccountsOnly = false,
       merchant = null,
       dateMode = "posted",
+      unbounded = false,
     } = {},
   ) {
-    const boundedLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+    const boundedLimit = unbounded
+      ? PERIOD_TRANSACTION_LIMIT
+      : Math.max(1, Math.min(100, Number(limit) || 50));
     const normalizedSort = transactionSort(sort);
     const useBudgetMonth = dateMode === "budget";
     const decoded = decodeCursor(cursor, normalizedSort);
@@ -5389,6 +5394,7 @@ export class PgFinanceRepository {
       dateMode = "posted",
     } = {},
   ) {
+    // Analytics need the whole period: one query, not serial 100-row pages.
     const result = await this.listTransactions(workspaceId, {
       startOn,
       endOn,
@@ -5399,27 +5405,9 @@ export class PgFinanceRepository {
       activeAccountsOnly,
       merchant,
       dateMode,
-      limit: 100,
+      unbounded: true,
     });
-    const all = [...result.transactions];
-    let cursor = result.pageInfo.next_cursor;
-    while (cursor) {
-      const page = await this.listTransactions(workspaceId, {
-        startOn,
-        endOn,
-        includePending,
-        accountId,
-        category,
-        search,
-        activeAccountsOnly,
-        merchant,
-        dateMode,
-        limit: 100,
-        cursor,
-      });
-      all.push(...page.transactions);
-      cursor = page.pageInfo.next_cursor;
-    }
+    const all = result.transactions;
     return all.filter((transaction) => !transaction.split_needs_review);
   }
 
@@ -7646,10 +7634,12 @@ export class PgFinanceRepository {
 
   async listSpendingCategories(
     workspaceId = DEFAULT_WORKSPACE_ID,
-    { includeMerged = false } = {},
+    { includeMerged = false, includeCounts = false } = {},
   ) {
-    const result = await this.#client().query(
-      `
+    // Transaction and budget counts scan every effective row; only screens
+    // that show them (category management) ask for them.
+    const countSources = includeCounts
+      ? `
         WITH category_transactions AS (
           SELECT
             effective.category_id,
@@ -7689,6 +7679,18 @@ export class PgFinanceRepository {
           WHERE budget.workspace_id = $1
           GROUP BY 1
         )
+        `
+      : `
+        WITH transaction_counts AS (
+          SELECT NULL::text AS category_id, 0 AS count WHERE false
+        ),
+        budget_counts AS (
+          SELECT NULL::text AS category_id, 0 AS count WHERE false
+        )
+      `;
+    const result = await this.#client().query(
+      `
+        ${countSources}
         SELECT
           category.*,
           CASE
@@ -7940,7 +7942,9 @@ export class PgFinanceRepository {
       }
       throw error;
     }
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === categoryId);
   }
 
@@ -8286,7 +8290,9 @@ export class PgFinanceRepository {
     if (changed === "invalid_parent") return { invalidParent: true };
     if (changed === "protected") return { protected: true };
     if (!changed) return null;
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === categoryId);
   }
 
@@ -8802,7 +8808,9 @@ export class PgFinanceRepository {
     if (result === "conflict") return { conflict: true };
     if (result === "self_merge") return { selfMerge: true };
     if (result === "protected") return { protected: true };
-    const categories = await this.listSpendingCategories(workspaceId);
+    const categories = await this.listSpendingCategories(workspaceId, {
+      includeCounts: true,
+    });
     return categories.find((category) => category.id === result);
   }
 
@@ -9013,6 +9021,7 @@ export class PgFinanceRepository {
     if (result === "conflict") return { conflict: true };
     const categories = await this.listSpendingCategories(workspaceId, {
       includeMerged: true,
+      includeCounts: true,
     });
     return categories.find((category) => category.id === result);
   }
@@ -9025,134 +9034,6 @@ export class PgFinanceRepository {
     return categories
       .slice(0, Math.max(1, Math.min(250, Number(limit) || 100)))
       .map((category) => category.path);
-
-    /* c8 ignore start -- retained for old-schema test doubles */
-    const result = await this.#client().query(
-      `
-        WITH base_categories AS (
-          SELECT DISTINCT
-            COALESCE(
-              transaction_override.category_primary,
-              cleanup_rule.category_primary,
-              merchant_override.category_primary,
-              original_transaction_override.category_primary,
-              original_cleanup_rule.category_primary,
-              original_merchant_override.category_primary,
-              original_transaction.category_primary,
-              t.category_primary
-            ) AS category
-          FROM transactions t
-          LEFT JOIN LATERAL (
-          SELECT rule.*
-          FROM transaction_cleanup_rules rule
-          WHERE rule.workspace_id = t.workspace_id
-            AND rule.enabled = true
-            AND transaction_cleanup_rule_matches(
-              rule.match_field,
-              rule.match_mode,
-              rule.normalized_match_value,
-              t.normalized_merchant,
-              t.normalized_name
-            )
-            AND transaction_cleanup_rule_amount_matches(
-              rule.match_amount_operator,
-              rule.match_amount_minor,
-              t.amount_minor
-            )
-          ORDER BY
-            (rule.match_mode = 'exact') DESC,
-            (rule.match_amount_operator IS NOT NULL) DESC,
-            (rule.match_field = 'normalized_merchant') DESC,
-            length(rule.normalized_match_value) DESC,
-            rule.updated_at DESC,
-            rule.id
-          LIMIT 1
-          ) cleanup_rule ON true
-          LEFT JOIN transactions original_transaction
-          ON original_transaction.id = t.original_transaction_id
-         AND original_transaction.workspace_id = t.workspace_id
-          LEFT JOIN LATERAL (
-          SELECT rule.*
-          FROM transaction_cleanup_rules rule
-          WHERE original_transaction.id IS NOT NULL
-            AND rule.workspace_id = original_transaction.workspace_id
-            AND rule.enabled = true
-            AND transaction_cleanup_rule_matches(
-              rule.match_field,
-              rule.match_mode,
-              rule.normalized_match_value,
-              original_transaction.normalized_merchant,
-              original_transaction.normalized_name
-            )
-            AND transaction_cleanup_rule_amount_matches(
-              rule.match_amount_operator,
-              rule.match_amount_minor,
-              original_transaction.amount_minor
-            )
-          ORDER BY
-            (rule.match_mode = 'exact') DESC,
-            (rule.match_amount_operator IS NOT NULL) DESC,
-            (rule.match_field = 'normalized_merchant') DESC,
-            length(rule.normalized_match_value) DESC,
-            rule.updated_at DESC,
-            rule.id
-          LIMIT 1
-          ) original_cleanup_rule ON true
-          LEFT JOIN categorization_overrides transaction_override
-          ON transaction_override.workspace_id = t.workspace_id
-         AND transaction_override.transaction_id = t.id
-          LEFT JOIN categorization_overrides merchant_override
-          ON merchant_override.workspace_id = t.workspace_id
-         AND merchant_override.transaction_id IS NULL
-         AND merchant_override.normalized_merchant = t.normalized_merchant
-          LEFT JOIN categorization_overrides original_transaction_override
-          ON original_transaction_override.workspace_id =
-              original_transaction.workspace_id
-         AND original_transaction_override.transaction_id =
-             original_transaction.id
-          LEFT JOIN categorization_overrides original_merchant_override
-          ON original_merchant_override.workspace_id =
-              original_transaction.workspace_id
-         AND original_merchant_override.transaction_id IS NULL
-         AND original_merchant_override.normalized_merchant =
-             original_transaction.normalized_merchant
-          WHERE t.workspace_id = $1
-            AND NOT EXISTS (
-              SELECT 1
-              FROM transaction_splits split_override
-              WHERE split_override.workspace_id = t.workspace_id
-                AND split_override.transaction_id = t.id
-            )
-            AND COALESCE(
-              transaction_override.category_primary,
-              cleanup_rule.category_primary,
-              merchant_override.category_primary,
-              original_transaction_override.category_primary,
-              original_cleanup_rule.category_primary,
-              original_merchant_override.category_primary,
-              original_transaction.category_primary,
-              t.category_primary
-            ) IS NOT NULL
-        ),
-        categories AS (
-          SELECT category FROM base_categories
-          UNION
-          SELECT split.category
-          FROM transaction_splits split
-          JOIN transactions transaction
-            ON transaction.workspace_id = split.workspace_id
-           AND transaction.id = split.transaction_id
-          WHERE split.workspace_id = $1
-        )
-        SELECT category
-        FROM categories
-        ORDER BY category
-        LIMIT $2
-      `,
-      [workspaceId, Math.max(1, Math.min(250, Number(limit) || 100))],
-    );
-    return result.rows.map((row) => row.category);
-    /* c8 ignore stop */
   }
 
   async getAccountSnapshots(
@@ -9881,8 +9762,15 @@ export class PgFinanceRepository {
             ) AS category_primary,
             effective_treatment.effective_cash_flow_role
               AS cash_flow_role
-          FROM recurring_stream_transactions rst
-          JOIN transactions t ON t.id = rst.transaction_id
+          -- Decorate only the newest occurrence, not every one.
+          FROM (
+            SELECT t.*
+            FROM recurring_stream_transactions rst
+            JOIN transactions t ON t.id = rst.transaction_id
+            WHERE rst.stream_id = r.id
+            ORDER BY t.posted_on DESC, t.id DESC
+            LIMIT 1
+          ) t
           LEFT JOIN transaction_effective_spending_treatments
             effective_treatment
             ON effective_treatment.workspace_id = t.workspace_id
@@ -9920,9 +9808,6 @@ export class PgFinanceRepository {
               rule.id
             LIMIT 1
           ) cleanup_rule ON true
-          WHERE rst.stream_id = r.id
-          ORDER BY t.posted_on DESC, t.id DESC
-          LIMIT 1
         ) current_transaction ON true
         LEFT JOIN LATERAL (
           SELECT

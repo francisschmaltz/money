@@ -29,6 +29,28 @@ import {
   createReadModelRevisionSource,
 } from "./cache/readModelRuntime.js";
 import { log } from "./log.js";
+import { memoizeReads } from "./db/readScope.js";
+
+const FINANCE_READS = [
+  "getAccountSnapshots",
+  "getDataFreshness",
+  "getHoldingSnapshots",
+  "getHoldings",
+  "getInsightRules",
+  "getInvestmentTransactions",
+  "getLatestNarrative",
+  "getManualAssetValuations",
+  "getTransactionsForPeriod",
+  "listAccounts",
+  "listFinanceConnections",
+  "listInsightFindings",
+  "listManualAssets",
+  "listRecurringStreams",
+  "listSpendingCategories",
+  "listTransactionCategories",
+  "listTransactionCleanupRules",
+  "listTransactionSplits",
+];
 
 export function createRuntime(config) {
   const narrativeService = new LmStudioNarrativeService({
@@ -64,6 +86,8 @@ export function createRuntime(config) {
     applicationName: "money",
   });
   const repository = new PgFinanceRepository(pool);
+  // Services read through a per-request cache; writers use the repository.
+  const readRepository = memoizeReads(repository, FINANCE_READS);
   const secretRepository = new PgPlaidSecretRepository(pool);
   const jobQueue = new PgJobQueue(pool);
   const cacheMode = config.readModelCache?.mode ?? "off";
@@ -102,14 +126,14 @@ export function createRuntime(config) {
     webhookUrl: config.plaid.webhookUrl,
   });
   const rawFinanceService = createFinanceService({
-    repository,
+    repository: readRepository,
     jobQueue,
     narrativeService,
     baseUrl: config.mcp.cardBaseUrl,
   });
   const rawPlanningService = createPlanningService({
     repository: planningRepository,
-    financeRepository: repository,
+    financeRepository: readRepository,
     baseUrl: config.mcp.cardBaseUrl,
   });
   const rawAppleCardImportService = createAppleCardImportService({

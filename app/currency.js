@@ -1,6 +1,7 @@
+import { numberFormat } from "./intl.js";
 export function currencyFractionDigits(currency) {
   try {
-    return new Intl.NumberFormat("en-US", {
+    return numberFormat("en-US", {
       style: "currency",
       currency,
     }).resolvedOptions().maximumFractionDigits;
@@ -33,7 +34,7 @@ export function formatMinorMoney(
       "fractionDigits must be an integer between 0 and 20",
     );
   }
-  return new Intl.NumberFormat(locale, {
+  return numberFormat(locale, {
     style: "currency",
     currency,
     signDisplay,

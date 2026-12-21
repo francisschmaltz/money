@@ -46,7 +46,7 @@
       (point) => point.timestamp,
     );
     const creditChartLabels = creditChartTimestamps.map((timestamp) =>
-      new Intl.DateTimeFormat("en-US", {
+      dateTimeFormat("en-US", {
         month: "short",
         ...(selectedCreditPeriod === "1w" ||
         selectedCreditPeriod === "1m"
@@ -113,7 +113,7 @@
     const trackedHistory = trackedScores.history || [];
     const trackedWarnings = trackedScores.warnings || [];
     const scoreChartLabels = trackedHistory.map((point) =>
-      new Intl.DateTimeFormat("en-US", {
+      dateTimeFormat("en-US", {
         month: "short",
         ...(selectedCreditPeriod === "1w" ||
         selectedCreditPeriod === "1m"

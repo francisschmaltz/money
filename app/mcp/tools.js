@@ -1,3 +1,4 @@
+import { numberFormat } from "../intl.js";
 import {
   FINANCE_SERVICE_METHOD_MAP,
   FINANCE_TOOL_KIND_MAP,
@@ -105,7 +106,7 @@ function displayMoney(value) {
     return undefined;
   }
   try {
-    return new Intl.NumberFormat("en-US", {
+    return numberFormat("en-US", {
       style: "currency",
       currency: value.currency,
     }).format(value.amount);

@@ -179,7 +179,7 @@
       if (!value || !Number.isSafeInteger(value.amount_minor)) return "";
       let digits = 2;
       try {
-        digits = new Intl.NumberFormat("en", {
+        digits = numberFormat("en", {
           style: "currency",
           currency,
         }).resolvedOptions().maximumFractionDigits;
@@ -188,7 +188,7 @@
     };
     const connectionMoney = (amountMinor) =>
       Number.isSafeInteger(amountMinor)
-        ? new Intl.NumberFormat("en-US", {
+        ? numberFormat("en-US", {
             style: "currency",
             currency: "USD",
           }).format(amountMinor / 100)

@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "../intl.js";
 import { badRequest } from "../httpError.js";
 import { inferBalanceGroup, money, shiftDateOnly } from "./analytics.js";
 
@@ -14,7 +15,7 @@ const EXPECTED_BILL_CADENCES = new Set([
 const EXPECTED_BILL_WINDOW_DAYS = 30;
 
 export function workspaceDate(value = new Date(), timeZone = "America/Los_Angeles") {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = dateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",

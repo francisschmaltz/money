@@ -12,6 +12,7 @@ import { createAuth, createSessionMiddleware, identityForStoredIdentity, require
 import { createMobileAuth } from "./mobileAuth.js";
 import { readiness } from "./config.js";
 import { checkDatabase } from "./db/pool.js";
+import { readScopeMiddleware } from "./db/readScope.js";
 import { errorStatus, publicErrorMessage } from "./httpError.js";
 import { log } from "./log.js";
 import { createMapKitTokenProvider } from "./mapKitToken.js";
@@ -92,6 +93,15 @@ function viewer(user) {
   };
 }
 
+// The first frame inside app/ says where a failure happened without
+// repeating a message that might carry request data.
+function appFrame(stack) {
+  const frame = String(stack ?? "")
+    .split("\n")
+    .find((line) => line.includes("/app/") && !line.includes("node_modules"));
+  return frame?.match(/(app\/[^():]+:\d+:\d+)/)?.[1];
+}
+
 function safeErrorMetadata(error, request) {
   return {
     requestId: request.id,
@@ -101,6 +111,7 @@ function safeErrorMetadata(error, request) {
       name: error?.name || "Error",
       code: error?.code,
       status: error?.status,
+      at: appFrame(error?.stack),
       message:
         error?.expose === true
           ? error.message
@@ -147,6 +158,7 @@ export function createApp({
     next();
   });
   app.use(compressResponses());
+  app.use(readScopeMiddleware);
 
   app.use(
     helmet({

@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "../intl.js";
 import { axisLabels, relativeTimeLabel, shortDate } from "../dates.js";
 import {
   HttpError,
@@ -27,6 +28,7 @@ import {
   splitHoldingEquity,
 } from "./analytics.js";
 import { formatMinorMoney } from "../currency.js";
+import { withReadScope } from "../db/readScope.js";
 import { log } from "../log.js";
 import {
   canonicalTransactionCategory,
@@ -182,7 +184,9 @@ export class FinanceService {
         : this.#repository.getHoldings(this.#workspaceId),
       historical
         ? []
-        : this.#repository.listRecurringStreams(this.#workspaceId),
+        : this.#repository.listRecurringStreams(this.#workspaceId, {
+            includeInactive: false,
+          }),
       this.#dataFreshness(),
       historical
         ? optionalRepositoryCall(
@@ -1157,8 +1161,10 @@ export class FinanceService {
     });
   }
 
-  async getFinanceInsights(options = {}) {
-    return this.#getFinanceInsights(options);
+  async getFinanceInsights(options = {}, delivery = {}) {
+    return this.#getFinanceInsights(options, {
+      findingsOnly: delivery.findingsOnly === true,
+    });
   }
 
   async getTransactionDetail({ transaction_id } = {}) {
@@ -1274,9 +1280,12 @@ export class FinanceService {
     return this.#result({ data: { finding }, freshness, title: finding.title, path: `/insights?finding=${encodeURIComponent(id)}`, summary: finding.explanation });
   }
 
+  // Page models render findings only; findingsOnly skips the section
+  // summaries and narratives (and the portfolio and recurring reads behind
+  // them) that only the API and MCP return.
   async #getFinanceInsights(
     options = {},
-    { pageDelivery = false } = {},
+    { pageDelivery = false, findingsOnly = false } = {},
   ) {
     const section = options.section ?? "all";
     if (
@@ -1286,10 +1295,12 @@ export class FinanceService {
         "section must be weekly, investments, subscriptions, or all",
       );
     }
-    const includeNarratives = booleanOption(
-      options.includeNarratives ?? options.include_narratives,
-      true,
-    );
+    const includeNarratives =
+      !findingsOnly &&
+      booleanOption(
+        options.includeNarratives ?? options.include_narratives,
+        true,
+      );
     const limit = bounded(
       options.limitPerSection ?? options.limit_per_section,
       10,
@@ -1341,11 +1352,12 @@ export class FinanceService {
       section === "all"
         ? ["weekly", "investments", "subscriptions"]
         : [section];
+    const withSummaries = !findingsOnly && !requestedAsOf;
     const [portfolioSummary, recurringSummary] = await Promise.all([
-      !requestedAsOf && families.includes("investments")
+      withSummaries && families.includes("investments")
         ? this.getPortfolioSummary({ period: "1m", holdingsLimit: 30 })
         : null,
-      !requestedAsOf && families.includes("subscriptions")
+      withSummaries && families.includes("subscriptions")
         ? this.listRecurringPayments({
             kind: "subscriptions",
             status: "active",
@@ -1363,21 +1375,25 @@ export class FinanceService {
         ...(family === "weekly"
           ? {
               period: completedWeeklyPeriods(effectiveAsOf),
-              summary: weeklyInsightSummary(allFamilyFindings),
+              ...(findingsOnly
+                ? {}
+                : { summary: weeklyInsightSummary(allFamilyFindings) }),
             }
-          : family === "investments"
-            ? {
-                summary: investmentInsightSummary(
-                  portfolioSummary?.data,
-                  allFamilyFindings,
-                ),
-              }
-            : {
-                summary: subscriptionInsightSummary(
-                  recurringSummary?.data,
-                  allFamilyFindings,
-                ),
-              }),
+          : findingsOnly
+            ? {}
+            : family === "investments"
+              ? {
+                  summary: investmentInsightSummary(
+                    portfolioSummary?.data,
+                    allFamilyFindings,
+                  ),
+                }
+              : {
+                  summary: subscriptionInsightSummary(
+                    recurringSummary?.data,
+                    allFamilyFindings,
+                  ),
+                }),
         findings: familyFindings,
         finding_count: allFamilyFindings.length,
         returned_finding_count: familyFindings.length,
@@ -3086,6 +3102,7 @@ export class FinanceService {
           input.includeMerged ?? input.include_merged,
           false,
         ),
+        includeCounts: true,
       },
     );
     return { categories };
@@ -3422,7 +3439,7 @@ export class FinanceService {
   async getPageData(view, request = {}) {
     if (!this.#pageReadContext.getStore()) {
       return this.#pageReadContext.run({}, () =>
-        this.getPageData(view, request),
+        withReadScope(() => this.getPageData(view, request)),
       );
     }
     const query = request.query ?? {};
@@ -3896,7 +3913,7 @@ export class FinanceService {
           limitPerSection: 25,
           view: insightView,
         },
-        { pageDelivery: true },
+        { pageDelivery: true, findingsOnly: true },
       );
       const mappedInsights = webInsights(insights.data);
       return {
@@ -3939,7 +3956,10 @@ export class FinanceService {
           previousStartOn: previousMonthToDate.start_on,
           previousEndOn: previousMonthToDate.end_on,
         }),
-        this.getFinanceInsights({ section: "all", limitPerSection: 10 }),
+        this.getFinanceInsights(
+          { section: "all", limitPerSection: 10 },
+          { findingsOnly: true },
+        ),
         this.listTransactions({ limit: 6 }),
         this.getNetWorthHistory({
           startOn: dashboardPeriod.start_on,
@@ -5326,7 +5346,7 @@ function formatTrend(trend) {
 }
 
 function formatMonth(date) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
@@ -5680,7 +5700,7 @@ function formatPeriodRange(period) {
 }
 
 function formatShortDate(value, { year = false } = {}) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     ...(year ? { year: "numeric" } : {}),
@@ -6123,7 +6143,7 @@ function compactPeriodRange(period) {
   const end = new Date(
     `${shiftDateOnly(period.end_on, -1)}T00:00:00.000Z`,
   );
-  const startText = new Intl.DateTimeFormat("en-US", {
+  const startText = dateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -6131,11 +6151,11 @@ function compactPeriodRange(period) {
   const endText =
     start.getUTCFullYear() === end.getUTCFullYear() &&
     start.getUTCMonth() === end.getUTCMonth()
-      ? new Intl.DateTimeFormat("en-US", {
+      ? dateTimeFormat("en-US", {
           day: "numeric",
           timeZone: "UTC",
         }).format(end)
-      : new Intl.DateTimeFormat("en-US", {
+      : dateTimeFormat("en-US", {
           month: "short",
           day: "numeric",
           timeZone: "UTC",

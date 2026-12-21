@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "../intl.js";
 import { badRequest, conflict, notFound } from "../httpError.js";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2667,7 +2668,7 @@ function uniqueIds(values, name) {
 }
 
 function formatMonth(monthOn) {
-  return new Intl.DateTimeFormat("en-US", {
+  return dateTimeFormat("en-US", {
     month: "long",
     year: "numeric",
     timeZone: "UTC",

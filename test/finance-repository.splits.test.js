@@ -150,12 +150,15 @@ test("category-filtered transactions expose one split aggregate without replacin
   assert.equal(transaction.split_version, 3);
 });
 
-test("observed categories include split-only categories", async () => {
+test("category counts include split-only transactions, and only when asked", async () => {
   const db = fakePool();
   const repository = new PgFinanceRepository(db.pool);
 
-  await repository.listTransactionCategories("shared");
+  await repository.listSpendingCategories("shared");
+  assert.doesNotMatch(db.calls[0].sql, /category_transactions/);
 
+  db.calls.length = 0;
+  await repository.listSpendingCategories("shared", { includeCounts: true });
   assert.match(db.calls[0].sql, /WITH category_transactions AS/);
   assert.match(
     db.calls[0].sql,

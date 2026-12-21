@@ -48,7 +48,7 @@
     return date.toISOString().slice(0, 10);
   };
   const formatPlanMonth = (monthOn) =>
-    new Intl.DateTimeFormat("en-US", {
+    dateTimeFormat("en-US", {
       month: "long",
       year: "numeric",
       timeZone: "UTC",

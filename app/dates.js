@@ -1,17 +1,10 @@
+import { dateTimeFormat } from "./intl.js";
+
 // Shared, cached date formatting for page models and templates. Dates are
 // calendar dates (YYYY-MM-DD) or ISO timestamps rendered in UTC so the
 // server and every client agree on the day.
-const formatters = new Map();
-
 function formatter(options) {
-  const key = JSON.stringify(options);
-  if (!formatters.has(key)) {
-    formatters.set(
-      key,
-      new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options }),
-    );
-  }
-  return formatters.get(key);
+  return dateTimeFormat("en-US", { timeZone: "UTC", ...options });
 }
 
 function toDate(value) {

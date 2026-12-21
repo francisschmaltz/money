@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "../intl.js";
 import { performance } from "node:perf_hooks";
 
 import {
@@ -29,7 +30,7 @@ function serializedBytes(value) {
 }
 
 function workspaceDate(value, timeZone) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = dateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",

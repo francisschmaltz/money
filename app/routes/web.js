@@ -1,3 +1,4 @@
+import { dateTimeFormat, numberFormat } from "../intl.js";
 import express from "express";
 import { formatMinorMoney } from "../currency.js";
 import { relativeTimeLabel, shortDate } from "../dates.js";
@@ -49,6 +50,8 @@ const DEMO_TRANSACTION_TODAY = "2026-07-26";
 
 // Formatting helpers every template can call.
 export const viewHelpers = {
+  dateTimeFormat,
+  numberFormat,
   formatMoney: (...args) => formatMoney(...args),
   formatDate: (value) => shortDate(value) ?? value ?? "",
   timeAgo: (value) => relativeTimeLabel(value) ?? "",
@@ -620,7 +623,7 @@ function demoServiceTransactionForWeb(transaction, demo) {
     "";
   const date =
     /^\d{4}-\d{2}-\d{2}$/.test(dateIso)
-      ? new Intl.DateTimeFormat("en-US", {
+      ? dateTimeFormat("en-US", {
           month: "short",
           day: "numeric",
           year: "numeric",
