@@ -203,7 +203,8 @@ function fallbackSummary(kind, data, dataAsOf) {
       return insightFallbackSummary(data, dataAsOf);
     }
     case "accounts": {
-      const count = countItems(data, ["accounts", "items"]) ?? 0;
+      const count =
+        data?.account_count ?? countItems(data, ["accounts", "items"]) ?? 0;
       return `${count} account${count === 1 ? "" : "s"} returned. ${freshness}`;
     }
     case "transactions": {

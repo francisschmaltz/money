@@ -2106,21 +2106,22 @@ export class FinanceService {
     });
     const contributorCount = data.household.contributor_count;
     const score = data.household.average_score;
+    const freshness = {
+      data_as_of: now.toISOString(),
+      partial: false,
+      warnings: [],
+    };
     return this.#result({
       data,
-      freshness: {
-        data_as_of: now.toISOString(),
-        partial: false,
-        warnings: [],
-      },
+      freshness,
       warnings: data.warnings.map((warning) => warning.message),
       title: "Tracked credit scores",
       subtitle: data.period.label,
       path: `/credit?period=${data.period.name}`,
       summary:
         score == null
-          ? "No manually tracked credit scores have been entered. This tracking metric is not a lender or underwriting score."
-          : `The manually tracked household average is ${score} across ${contributorCount} contributor${contributorCount === 1 ? "" : "s"}. It is not a lender or underwriting score.`,
+          ? `No manually tracked credit scores have been entered. This tracking metric is not a lender or underwriting score. ${freshnessSentence(freshness)}`
+          : `The manually tracked household average is ${score} across ${contributorCount} contributor${contributorCount === 1 ? "" : "s"}. It is not a lender or underwriting score. ${freshnessSentence(freshness)}`,
     });
   }
 

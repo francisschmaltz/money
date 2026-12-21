@@ -436,6 +436,28 @@ test("list accounts returns rows and pagination without household summaries", as
   }
 });
 
+test("the account summary counts grouped accounts", async () => {
+  const [account] = fixtureData("list_accounts", {}).accounts;
+  const financeService = makeFinanceService({
+    async listAccounts() {
+      return {
+        data: {
+          groups: [
+            { key: "cash", accounts: [account, { ...account, id: "account_2" }] },
+          ],
+          account_count: 2,
+        },
+        data_as_of: NOW,
+      };
+    },
+  });
+  const result = await captureRegisteredTools(financeService)
+    .get("list_accounts")
+    .callback({});
+
+  assert.match(result.content[0].text, /^2 accounts returned\./);
+});
+
 test("a page too large for one envelope comes back smaller, never as an error", async () => {
   const limits = [];
   const service = makeFinanceService({
