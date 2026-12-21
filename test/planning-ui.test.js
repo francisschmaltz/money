@@ -118,7 +118,7 @@ test("Plan keeps recurring obligations outside Spending while showing their due 
   assert.match(html, /id="obligations-heading">Obligations<\/h2>/);
   assert.match(
     html,
-    /Outside Spending, but reserved in Safe to Spend\./,
+    /Reserved in Safe to Spend and kept out of Spending\./,
   );
   assert.match(
     section,
@@ -194,7 +194,7 @@ test("the standing budget is view-only by default with linked category status", 
     plan,
     /data-endpoint="\/api\/v1\/plan\/budget\/<%= encodeURIComponent\(line\.category_id\) %>"/,
   );
-  assert.match(plan, /90-day monthly income/);
+  assert.match(plan, /Monthly income/);
   assert.match(plan, /Estimated leftover/);
   assert.match(plan, /Actual leftover/);
   assert.match(plan, /data-budget-add-tracking/);

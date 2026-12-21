@@ -99,7 +99,7 @@ test("Plan shows a paid obligation and keeps its next payment visible", async ({
   });
 
   await expect(obligations).toContainText(
-    "Outside Spending, but reserved in Safe to Spend.",
+    "Reserved in Safe to Spend and kept out of Spending.",
   );
   await expect(
     obligations.getByRole("link", { name: "Wells Fargo Auto" }),
@@ -182,7 +182,7 @@ test("Plan keeps one Safe to Spend card and a fixed, editable budget", async ({
     );
     await expect(planSafeToSpend.getByRole("link")).toHaveCount(0);
 
-    await expect(budget).toContainText("90-day monthly income");
+    await expect(budget).toContainText("Monthly income");
     await expect(budget).toContainText("Estimated leftover");
     await expect(budget).toContainText("Actual leftover");
     await expect(budget.getByRole("link", { name: "Airlines" })).toHaveCount(0);

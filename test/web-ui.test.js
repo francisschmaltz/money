@@ -481,7 +481,7 @@ test("transactions puts detailed spending analysis before the ledger", async () 
   assert.match(
     html,
     new RegExp(
-      `>${details.transactionCount}<small>Posted spending and refunds; pending and excluded activity is omitted</small></dd>`,
+      `>${details.transactionCount}<small>Posted spending and refunds\\. Pending and excluded items are left out\\.</small></dd>`,
     ),
   );
   assert.match(
@@ -989,7 +989,7 @@ test("accounts show inventory with local rename and disclosed Settings controls"
   assert.match(html, /data-account-alias-edit="account_demo_checking"/);
   assert.match(html, /data-account-display-name="account_demo_checking"/);
   assert.match(html, /data-account-alias-dialog/);
-  assert.match(html, /Plaid’s original name stays untouched/);
+  assert.match(html, /Plaid’s original name stays unchanged/);
   assert.match(html, /href="\/settings#account-account_demo_checking"/);
   assert.match(
     html,
@@ -1930,7 +1930,7 @@ test("insight archive exposes restore, incorrect, and confirmed delete actions",
   });
 
   assert.match(html, /href="\/insights\?view=archive" aria-current="page"/);
-  assert.match(html, /Past findings stay here, out of your way/);
+  assert.match(html, /Restore a finding or delete it permanently\./);
   assert.match(html, /id="archive-heading"/);
   assert.match(html, /data-insight-view="archive"/);
   assert.match(html, /data-insight-bulk-start/);
@@ -2020,7 +2020,7 @@ test("recurring view separates frequent spending and opens classification eviden
   });
 
   assert.match(html, /id="frequent-spending-heading"/);
-  assert.match(html, /Repeated discretionary merchants/);
+  assert.match(html, /Merchants you buy from often\./);
   assert.match(html, /Transportation/);
   assert.match(html, /data-detail-query-key="item"/);
   assert.match(

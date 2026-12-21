@@ -68,7 +68,7 @@
   <%- include("partials/site-header", { activePath, viewer }) %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Search",
       actionHref: "/search",
@@ -118,15 +118,15 @@
                     <% }) %>
                   </select>
                 </label>
-                <button class="button button--dark button--compact" type="submit" <%= pendingEditRecoveryTargets.length ? "" : "disabled" %>>Attach edits</button>
+                <button class="button button--dark" type="submit" <%= pendingEditRecoveryTargets.length ? "" : "disabled" %>>Attach edits</button>
               </form>
               <button
-                class="button button--ghost button--compact"
+                class="button button--ghost"
                 type="button"
                 data-pending-edit-recovery-dismiss
                 data-endpoint="/api/v1/pending-edit-recoveries/<%= recovery.id %>/dismiss"
               >Dismiss</button>
-              <p class="pending-edit-recovery__status" role="status" data-pending-edit-recovery-status><%= pendingEditRecoveryTargets.length ? "" : "No posted transactions are visible. Change the filters, then come back." %></p>
+              <p class="pending-edit-recovery__status" role="status" data-pending-edit-recovery-status><%= pendingEditRecoveryTargets.length ? "" : "No posted transactions match the filters." %></p>
             </article>
           <% }) %>
         </div>
@@ -215,7 +215,6 @@
       <section class="selected-detail entity-detail-dialog__summary" aria-labelledby="selected-transaction-heading">
         <span class="list-icon"><i class="ph <%= selectedTransaction.icon %>"></i></span>
         <div>
-          <p class="card-kicker">Transaction details</p>
           <h2 id="selected-transaction-heading"><%= selectedTransaction.merchant %></h2>
           <p>
             <span
@@ -391,7 +390,6 @@
           <section class="transaction-allocation" aria-labelledby="transaction-allocation-heading">
             <div class="transaction-section-heading">
               <div>
-                <p class="card-kicker">Money</p>
                 <h3 id="transaction-allocation-heading">Transaction allocation</h3>
               </div>
               <small>
@@ -758,8 +756,7 @@
           >
             <div class="transaction-section-heading">
               <div>
-                <p class="card-kicker">Location</p>
-                <h3 id="transaction-location-heading"><%= selectedTransaction.merchant %></h3>
+                <h3 id="transaction-location-heading">Location</h3>
               </div>
               <a class="transaction-location__link" href="<%= transactionMapsUrl %>" target="_blank" rel="noreferrer">
                 Open in Maps <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
@@ -781,7 +778,6 @@
         <section class="transaction-provider-details" aria-labelledby="transaction-provider-heading">
           <div class="transaction-section-heading">
             <div>
-              <p class="card-kicker">Source data</p>
               <h3 id="transaction-provider-heading">Provider details</h3>
             </div>
           </div>
@@ -906,7 +902,7 @@
           </div>
           <div>
             <dt>Included activity</dt>
-            <dd><%= spendingDetails.transactionCount %><small>Posted spending and refunds; pending and excluded activity is omitted</small></dd>
+            <dd><%= spendingDetails.transactionCount %><small>Posted spending and refunds. Pending and excluded items are left out.</small></dd>
           </div>
           <div>
             <dt>Average included transaction</dt>
@@ -955,7 +951,7 @@
             <div class="subsection-heading">
               <div>
                 <h3 data-spending-series-title><%= spendingSeriesTitle %></h3>
-                <p>Summed <span data-spending-series-interval><%= spendingSeriesInterval %></span> buckets. Refunds reduce spending; no activity is sampled away.</p>
+                <p>Totals per <span data-spending-series-interval><%= spendingSeriesInterval %></span>. Refunds reduce spending.</p>
               </div>
             </div>
             <div class="chart-frame chart-frame--spending-detail">
@@ -978,7 +974,7 @@
                 <p>Choose a group to filter the chart and transactions.</p>
               </div>
               <a
-                class="button button--ghost button--compact"
+                class="button button--ghost"
                 href="<%= transactionQuery({ [activeSpendingGroup.key === 'merchant' ? 'merchant' : 'category']: null }, ['cursor']) %>"
                 data-spending-segment-reset
                 <%= (activeSpendingGroup.key === "merchant" ? query.merchant : (query.category_id || query.category)) ? "" : "hidden" %>
@@ -1042,7 +1038,6 @@
     <section class="card list-card" data-bulk-transactions>
       <div class="card-heading">
         <div>
-          <p class="card-kicker">Selected period</p>
           <h2>All transactions</h2>
         </div>
         <div class="transaction-list-actions">
@@ -1090,7 +1085,6 @@
           <form class="transaction-bulk-dialog__panel" data-bulk-edit-form>
             <header class="transaction-bulk-dialog__heading">
               <div>
-                <p class="card-kicker">One-time edit</p>
                 <h2 id="transaction-bulk-heading">Edit <span data-bulk-dialog-count>0</span> transactions</h2>
                 <p>Only checked fields change on the selected transactions. Pending edits carry to posted replacements. No automatic cleanup rule is created; provider data stays untouched.</p>
               </div>

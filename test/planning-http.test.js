@@ -192,6 +192,9 @@ test("the Plan page renders the daily number, goals, schedules, and budgets", as
   assert.doesNotMatch(response.text, /Add a budget category/);
   assert.doesNotMatch(response.text, /Model a scenario|Run scenario/);
   assert.match(response.text, /Allocation and plan history/);
+  // History reads as plain words, never raw event types.
+  assert.match(response.text, /<strong>Goal created<\/strong><small>You · /);
+  assert.doesNotMatch(response.text, /goal allocation_added|goal\.created/);
 
   // The total leads, then every budget line in the service's order, each
   // showing its plan, actual, over/under status, and last month's actual.

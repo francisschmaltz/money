@@ -43,7 +43,7 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Investment insights",
       actionHref: "/insights#investments",
@@ -101,7 +101,7 @@
 
       <article class="card allocation-card">
         <div class="card-heading">
-          <div><p class="card-kicker"><%= portfolioScopeLabels[selectedScope] %></p><h2>Allocation</h2></div>
+          <div><h2>Allocation</h2></div>
         </div>
         <div class="allocation-chart">
           <canvas
@@ -125,7 +125,6 @@
       <section class="card future-equity-card" aria-labelledby="future-equity-heading">
         <div class="card-heading future-equity-card__heading">
           <div>
-            <p class="card-kicker">Not yet vested</p>
             <h2 id="future-equity-heading">Future equity</h2>
           </div>
           <strong class="display-money"><%= formatMoney(futureEquity.total_value) %></strong>
@@ -165,7 +164,7 @@
 
     <section class="card holdings-card" aria-labelledby="portfolio-holdings-heading">
       <div class="card-heading">
-        <div><p class="card-kicker"><%= portfolioScopeLabels[selectedScope] %></p><h2 id="portfolio-holdings-heading">Holdings</h2></div>
+        <div><h2 id="portfolio-holdings-heading">Holdings</h2></div>
         <a class="quiet-link" href="/accounts">Investment accounts <i class="ph ph-arrow-right"></i></a>
       </div>
       <div class="holdings-table">

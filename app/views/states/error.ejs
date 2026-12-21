@@ -5,7 +5,6 @@
     <section class="state-card card">
       <% const code = typeof statusCode !== "undefined" ? statusCode : 503; %>
       <span class="state-icon"><i class="ph <%= code === 404 ? 'ph-file-dashed' : code === 403 ? 'ph-lock-key' : 'ph-cloud-slash' %>"></i></span>
-      <p class="eyebrow"><%= code === 404 ? "Not found" : code === 403 ? "Access denied" : "Sync interrupted" %></p>
       <h1><%= code === 404 ? "That page isn’t here." : code === 403 ? "You can’t open this page." : "Some numbers couldn’t be refreshed." %></h1>
       <p><%= typeof message !== "undefined" && message ? message : "Your last successful data is still safe. Try again; if this keeps happening, reconnect the affected institution." %></p>
       <div class="state-actions">

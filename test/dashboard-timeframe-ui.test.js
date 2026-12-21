@@ -116,7 +116,7 @@ test("dashboard labels every independently scoped section instead of implying on
   );
   assert.match(
     html,
-    /<p class="card-kicker">This month<\/p>\s*<h2 id="spending-heading">Spend by category<\/h2>/,
+    /<h2 id="spending-heading">Spending this month<\/h2>/,
   );
   assert.match(demo.spendingMoMLabel, /^[+-]?\d+\.\d% MoM$/);
   assert.match(
@@ -137,7 +137,7 @@ test("dashboard labels every independently scoped section instead of implying on
       `${category.label} shows its amount and month-over-month change`,
     );
   }
-  assert.match(html, /Latest activity across all accounts/);
+  assert.match(html, /<h2 id="recent-heading">Recent transactions<\/h2>/);
   assert.doesNotMatch(html, />Current period</);
   assert.doesNotMatch(html, /over the displayed history/);
 });

@@ -198,7 +198,7 @@
   %>
   <main class="page-shell">
     <%- include("partials/page-heading", {
-      eyebrow: freshness,
+      meta: freshness,
       pageTitle,
       actionLabel: "Manage cards",
       actionHref: "/accounts",
@@ -317,7 +317,6 @@
         <div class="credit-score-dialog__panel">
           <header class="credit-score-dialog__header">
             <div>
-              <p class="card-kicker">Manual credit tracking</p>
               <h2 id="credit-score-dialog-title">Manage my scores</h2>
             </div>
             <button class="icon-button" type="button" data-credit-score-dialog-close aria-label="Close score manager">
