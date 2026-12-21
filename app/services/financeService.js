@@ -843,13 +843,11 @@ export class FinanceService {
       (stream) => stream.currency_code !== this.#currency,
     ).length;
     const hasMore = offset + limit < filtered.length;
-    const recurringPayments = page.map(recurringCard);
     const data = {
       kind,
       monthly_equivalent: money(totalMonthly, this.#currency),
       annual_equivalent: money(totalMonthly * 12, this.#currency),
-      recurring_payments: recurringPayments,
-      streams: recurringPayments,
+      recurring_payments: page.map(recurringCard),
       page_info: {
         has_more: hasMore,
         next_cursor: hasMore
