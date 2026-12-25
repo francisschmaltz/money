@@ -25,7 +25,7 @@ const TOOL_DEFINITIONS = Object.freeze({
   get_finance_overview: {
     title: "Get finance overview",
     description:
-      "Get the shared workspace's current Safe to Spend first, then cash, short-term worth, retirement, net worth, compact goal status, and supporting finance details. This tool is current-only; use get_net_worth_history for historical wealth.",
+      "Get the shared workspace's current Safe to Spend first, then cash, short-term worth, retirement, net worth, compact goal status, and supporting finance details. This tool is current-only; use the net worth history tool for historical wealth.",
   },
   get_finance_insights: {
     title: "Get finance insights",
@@ -35,7 +35,7 @@ const TOOL_DEFINITIONS = Object.freeze({
   list_accounts: {
     title: "List finance accounts",
     description:
-      "List bounded shared-workspace bank, credit, loan, and investment accounts with their balances and sync freshness. Use get_finance_overview for household totals.",
+      "List bounded shared-workspace bank, credit, loan, and investment accounts with their balances and sync freshness. Use the finance overview for household totals.",
   },
   list_transactions: {
     title: "List finance transactions",

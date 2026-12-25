@@ -44,12 +44,12 @@ const DEFINITIONS = Object.freeze({
   get_safe_to_spend: {
     title: "Get Safe to Spend",
     description:
-      "Get only the current Safe to Spend amount, calculation factors, bills due within 30 days, alerts, and IDs of cash-backed goals. Subscriptions and transfers are excluded; bill dates and amounts are estimates from recurring history. Use get_finance_goal for a contributing goal's details.",
+      "Get only the current Safe to Spend amount, calculation factors, bills due within 30 days, alerts, and IDs of cash-backed goals. Subscriptions and transfers are excluded; bill dates and amounts are estimates from recurring history. Look up a contributing goal by ID for its details.",
   },
   list_finance_goals: {
     title: "List finance goals",
     description:
-      "List a bounded page of compact shared-household goal records for discovery. Use each returned ID with get_finance_goal for funding, spending, schedules, and history.",
+      "List a bounded page of compact shared-household goal records for discovery. Look up each relevant goal by its returned ID for funding, spending, schedules, and history.",
   },
   get_finance_goal: {
     title: "Get finance goal",
@@ -99,12 +99,12 @@ const DEFINITIONS = Object.freeze({
   set_category_budget: {
     title: "Set category budget",
     description:
-      "Add or update a taxonomy category in the current standing monthly plan by category_id, even when it has no transactions. Use the version returned by get_budget_status (0 for a new category), choose tracked or informational, add ancestors before children, and keep direct child allocations within the parent envelope. The amount persists until edited and never reserves cash or alters Safe to Spend.",
+      "Add or update a taxonomy category in the current standing monthly plan by category_id, even when it has no transactions. Use the version returned by the monthly budget status tool (0 for a new category), choose tracked or informational, add ancestors before children, and keep direct child allocations within the parent envelope. The amount persists until edited and never reserves cash or alters Safe to Spend.",
   },
   clear_category_budget: {
     title: "Clear category budget",
     description:
-      "Remove a category from the current standing budget using the version returned by get_budget_status. If it has selected descendants, inspect them first and pass confirm_descendants=true to cascade. Historical months remain intact.",
+      "Remove a category from the current standing budget using the version returned by the monthly budget status tool. If it has selected descendants, inspect them first and pass confirm_descendants=true to cascade. Historical months remain intact.",
   },
   set_budget_income_categories: {
     title: "Set budget income categories",
@@ -114,7 +114,7 @@ const DEFINITIONS = Object.freeze({
   split_transaction: {
     title: "Split transaction",
     description:
-      "Replace or clear category splits using the split_version returned by list_transactions (0 when never split). Lines must preserve the source sign and sum exactly to the source amount. Provider transaction data remains untouched.",
+      "Replace or clear category splits using the split_version returned by the transaction list (0 when never split). Lines must preserve the source sign and sum exactly to the source amount. Provider transaction data remains untouched.",
   },
   spend_from_finance_goal: {
     title: "Spend from finance goal",
