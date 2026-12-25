@@ -536,12 +536,18 @@ test("Safe to Spend cards accept production-shaped goal schedules", async () => 
   );
 });
 
-test("Safe to Spend bounds contributing goal IDs without leaking contributor amounts", async () => {
+test("Safe to Spend includes four aggregate amounts and bounds contributor IDs", async () => {
   const planningService = withOverrides(demo.planningService, {
     async getSafeToSpend() {
       return {
         data: {
           safe_to_spend: { amount_minor: 1_000_000, currency: "USD" },
+          liquid_cash: { amount_minor: 1_250_399, currency: "USD" },
+          current_card_liabilities: { amount_minor: 200_123, currency: "USD" },
+          expected_bills: { amount_minor: 50_276, currency: "USD" },
+          cash_goal_earmarks: { amount_minor: 0, currency: "USD" },
+          taxable_brokerage_value: { amount_minor: 1_500_000, currency: "USD" },
+          provider_token: "fixture-token",
           formula: "liquid cash - cards - bills - cash-backed goals",
           expected_bills_through_on: "2026-08-26",
           expected_bill_occurrence_count: 4,
@@ -564,15 +570,68 @@ test("Safe to Spend bounds contributing goal IDs without leaking contributor amo
     .handler({});
   const data = result.structuredContent.data;
 
+  const breakdown = {
+    liquid_cash: { amount: 12_503.99, currency: "USD" },
+    current_credit_card_balances: { amount: 2_001.23, currency: "USD" },
+    expected_bills: { amount: 502.76, currency: "USD" },
+    cash_backed_goals: { amount: 0, currency: "USD" },
+  };
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(Object.keys(data).sort(), [
+    "alerts",
+    "calculation",
+    "formula",
+    "safe_to_spend",
+    "status",
+  ]);
+  assert.deepEqual(data.calculation.factors, Object.keys(breakdown));
+  assert.deepEqual(data.calculation.breakdown, breakdown);
+  assert.deepEqual(JSON.parse(result.content[1].text).data, data);
   assert.equal(data.calculation.contributing_goal_count, 55);
   assert.equal(data.calculation.contributing_goal_ids.length, 50);
   assert.equal(
     data.calculation.contributing_goal_ids_truncated,
     true,
   );
-  assert.equal(Object.hasOwn(data, "goals"), false);
-  assert.equal(Object.hasOwn(data, "liquid_cash"), false);
-  assert.doesNotMatch(JSON.stringify(data), /cash_earmarked|brokerage/);
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /amount_minor|cash_earmarked|brokerage|provider_token|fixture-token/,
+  );
+});
+
+test("Safe to Spend omits the breakdown when an amount is unavailable", async () => {
+  const snapshot = await demo.planningService.getSafeToSpend();
+  const incompleteSnapshots = [
+    ...[
+      "liquid_cash",
+      "current_card_liabilities",
+      "expected_bills",
+      "cash_goal_earmarks",
+    ].map((key) => ({ ...snapshot.data, [key]: undefined })),
+    { ...snapshot.data, safe_to_spend: null },
+    { ...snapshot.data, expected_bills: null },
+    {
+      ...snapshot.data,
+      expected_bills: { amount_minor: null, currency: "USD" },
+    },
+  ];
+
+  for (const data of incompleteSnapshots) {
+    const planningService = withOverrides(demo.planningService, {
+      async getSafeToSpend() {
+        return { ...snapshot, data };
+      },
+    });
+    const result = await registry("read", planningService)
+      .get("get_safe_to_spend")
+      .handler({});
+
+    assert.equal(result.isError, undefined);
+    assert.equal(
+      Object.hasOwn(result.structuredContent.data.calculation, "breakdown"),
+      false,
+    );
+  }
 });
 
 test("budget and split writes use exact versions and replay completed receipts", async (t) => {

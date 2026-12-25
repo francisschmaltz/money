@@ -186,6 +186,21 @@ function compactGoal(goal) {
 
 function safeToSpendServiceResult(serviceResult) {
   const snapshot = serviceResult?.data ?? {};
+  const breakdown = {
+    liquid_cash: snapshot.liquid_cash,
+    current_credit_card_balances: snapshot.current_card_liabilities,
+    expected_bills: snapshot.expected_bills,
+    cash_backed_goals: snapshot.cash_goal_earmarks,
+  };
+  const hasBreakdown =
+    Number.isSafeInteger(snapshot.safe_to_spend?.amount_minor) &&
+    Object.values(breakdown).every(
+      (amount) =>
+        Number.isSafeInteger(amount?.amount_minor) &&
+        typeof amount.currency === "string" &&
+        /^[A-Z]{3}$/.test(amount.currency) &&
+        Object.keys(amount).length === 2,
+    );
   const goalIds = (snapshot.goals ?? [])
     .filter(
       (goal) =>
@@ -205,12 +220,8 @@ function safeToSpendServiceResult(serviceResult) {
           : "available",
       formula: snapshot.formula,
       calculation: {
-        factors: [
-          "liquid_cash",
-          "current_credit_card_balances",
-          "expected_bills",
-          "cash_backed_goals",
-        ],
+        factors: Object.keys(breakdown),
+        ...(hasBreakdown ? { breakdown } : {}),
         expected_bills_through_on:
           snapshot.expected_bills_through_on,
         expected_bill_occurrence_count:
