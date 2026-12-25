@@ -10,6 +10,7 @@ import {
   PLANNING_WRITE_TOOL_NAMES,
 } from "../app/mcp/constants.js";
 import { formatMoney } from "../app/routes/web.js";
+import { shiftDateOnly } from "../app/services/analytics.js";
 import { demoConfig, demoServices } from "./support/demo.js";
 
 const config = demoConfig({
@@ -322,28 +323,35 @@ test("demo category drill-down projects saved splits into its ledger and detail"
   });
   const purchase = await latestPostedWholeFoods(financeService);
   const amountMinor = purchase.amount.amount_minor;
+  const otherAmountMinor = Math.trunc(amountMinor / 2);
   await planningService.splitTransaction({
     transaction_id: purchase.id,
     expected_version: 0,
     lines: [
-      { category: "Groceries", amount_minor: amountMinor + 5_000 },
-      { category: "Other", amount_minor: -5_000 },
+      { category: "Groceries", amount_minor: amountMinor - otherAmountMinor },
+      { category: "Other", amount_minor: otherAmountMinor },
     ],
   });
   const app = demoApp({ financeService, planningService });
+  const query = new URLSearchParams({
+    start: purchase.date,
+    end: shiftDateOnly(purchase.date, 1),
+    category: "Other",
+    transaction: purchase.id,
+  });
+  const detailUrl = `/transactions?${query}`;
 
   const response = await request(app)
-    .get(`/transactions?category=Other&transaction=${purchase.id}`)
+    .get(detailUrl)
     .set("Host", "money.test")
     .expect(200);
 
   const account = rendered(purchase.account.name);
-  assert.match(
-    response.text,
-    new RegExp(
-      `href="/transactions\\?category=Other&amp;transaction=${purchase.id}"`,
-    ),
-  );
+  const otherAmount = rendered(formatMoney({
+    ...purchase.amount,
+    amount_minor: otherAmountMinor,
+  }));
+  assert.match(response.text, new RegExp(`href="${rendered(detailUrl)}"`));
   assert.match(
     response.text,
     new RegExp(
@@ -353,7 +361,7 @@ test("demo category drill-down projects saved splits into its ledger and detail"
   assert.match(
     response.text,
     new RegExp(
-      `Whole Foods Market</strong>\\s*<span[^>]*>Other · ${account}(?: · [^<]+)*</span>[\\s\\S]*?-\\$50\\.00`,
+      `Whole Foods Market</strong>\\s*<span[^>]*>Other · ${account}(?: · [^<]+)*</span>[\\s\\S]*?${otherAmount}`,
     ),
   );
   assert.match(
